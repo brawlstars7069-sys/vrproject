@@ -1,0 +1,553 @@
+using UnityEngine;
+using UnityEngine.InputSystem;
+
+namespace MageArena.Movement
+{
+    public enum MovementState
+    {
+        Idle,
+        Walk,
+        Sprint,
+        Crouch,
+        Slide,
+        Air,
+        Mantle
+    }
+
+    [RequireComponent(typeof(CharacterController))]
+    public class MageMovementController : MonoBehaviour
+    {
+        [Header("References")]
+        [SerializeField] private Transform cameraPivot;
+        [SerializeField] private Camera playerCamera;
+
+        [Header("Look")]
+        [SerializeField] private float mouseSensitivity = 0.14f;
+        [SerializeField] private float maxPitch = 86f;
+
+        [Header("Ground Movement")]
+        [SerializeField] private float walkSpeed = 6.5f;
+        [SerializeField] private float sprintSpeed = 10.5f;
+        [SerializeField] private float crouchSpeed = 4.0f;
+        [SerializeField] private float sharpTurnSpeedFactor = 0.55f;
+        [SerializeField] private float sharpTurnRecoveryRate = 18f;
+        [SerializeField] private float airAcceleration = 18f;
+
+        [Header("Jump & Gravity")]
+        [SerializeField] private float jumpHeight = 1.65f;
+        [SerializeField] private float gravity = -24f;
+        [SerializeField] private float coyoteTime = 0.14f;
+        [SerializeField] private float jumpBufferTime = 0.14f;
+
+        [Header("Slide")]
+        [SerializeField] private float slideInitialSpeed = 15.5f;
+        [SerializeField] private float slideMinSpeed = 6.0f;
+        [SerializeField] private float slideDuration = 0.75f;
+        [SerializeField] private float slideCooldown = 0.6f;
+        [SerializeField] private float slideJumpBoost = 1.1f;
+
+        [Header("Dimensions")]
+        [SerializeField] private float standingHeight = 2.0f;
+        [SerializeField] private float crouchHeight = 1.0f;
+        [SerializeField] private float standingCameraY = 1.7f;
+        [SerializeField] private float crouchCameraY = 0.78f;
+
+        [Header("Mantle / Ledge Climb")]
+        [SerializeField] private float mantleReachDistance = 0.9f;
+        [SerializeField] private float mantleMaxHeight = 2.65f;
+        [SerializeField] private float mantleMinHeight = 0.45f;
+        [SerializeField] private float mantleDurationLow = 0.28f;
+        [SerializeField] private float mantleDurationMid = 0.7f;
+        [SerializeField] private float mantleDurationHigh = 1.0f;
+        [SerializeField] private LayerMask obstacleMask = ~0;
+
+        [Header("Camera Feel")]
+        [SerializeField] private float baseFov = 68f;
+        [SerializeField] private float sprintFov = 76f;
+        [SerializeField] private float slideFov = 82f;
+        [SerializeField] private float slideCameraTilt = -6f;
+
+        private CharacterController _controller;
+        private Vector3 _horizontalVelocity;
+        private float _verticalVelocity;
+        private float _yaw;
+        private float _pitch;
+
+        private float _coyoteTimer;
+        private float _jumpBufferTimer;
+
+        private bool _isSliding;
+        private float _slideTimer;
+        private float _slideCooldownTimer;
+        private Vector3 _slideDirection;
+
+        private bool _isMantling;
+        private float _mantleTimer;
+        private float _activeMantleDuration;
+        private float _mantleHeightDiff;
+        private Vector3 _mantleStartPos;
+        private Vector3 _mantleEndPos;
+        private float _currentGroundSpeed;
+        private Vector3 _smoothedMoveDir;
+
+        private bool _isSprinting;
+        private bool _isCrouching;
+        private bool _cursorLocked = true;
+
+        public MovementState CurrentState { get; private set; } = MovementState.Idle;
+        public float HorizontalSpeed => new Vector3(_horizontalVelocity.x, 0f, _horizontalVelocity.z).magnitude;
+        public bool IsGrounded => _controller != null && _controller.isGrounded;
+        public bool CanMantle { get; private set; }
+        public float SlideCooldownNormalized => slideCooldown <= 0f ? 1f : Mathf.Clamp01(1f - (_slideCooldownTimer / slideCooldown));
+
+        private void Awake()
+        {
+            _controller = GetComponent<CharacterController>();
+            if (playerCamera == null)
+            {
+                playerCamera = GetComponentInChildren<Camera>();
+            }
+            if (cameraPivot == null && playerCamera != null)
+            {
+                cameraPivot = playerCamera.transform;
+            }
+
+            _yaw = transform.eulerAngles.y;
+            LockCursor(true);
+        }
+
+        private void Update()
+        {
+            HandleCursorToggle();
+
+            if (_cursorLocked)
+            {
+                HandleLook();
+            }
+
+            if (_slideCooldownTimer > 0f)
+            {
+                _slideCooldownTimer -= Time.deltaTime;
+            }
+
+            if (_isMantling)
+            {
+                UpdateMantle();
+                UpdateCameraFeedback();
+                return;
+            }
+
+            CanMantle = TryFindMantleTarget(out Vector3 mantleTarget);
+
+            ReadMovementInputs(out Vector2 moveInput, out bool sprintPressed, out bool crouchPressed, out bool crouchHeld, out bool jumpPressed, out bool jumpHeld);
+
+            if (sprintPressed)
+            {
+                _isSprinting = !_isSprinting;
+                if (_isSprinting && _isCrouching && CanStandUp())
+                {
+                    _isCrouching = false;
+                }
+            }
+
+            if (moveInput.sqrMagnitude < 0.01f && !_isSliding)
+            {
+                _isSprinting = false;
+            }
+
+            if (jumpPressed)
+            {
+                _jumpBufferTimer = jumpBufferTime;
+            }
+            else if (_jumpBufferTimer > 0f)
+            {
+                _jumpBufferTimer -= Time.deltaTime;
+            }
+
+            if (CanMantle && jumpHeld)
+            {
+                StartMantle(mantleTarget);
+                UpdateCameraFeedback();
+                return;
+            }
+
+            if (IsGrounded)
+            {
+                _coyoteTimer = coyoteTime;
+                if (_verticalVelocity < 0f)
+                {
+                    _verticalVelocity = -2f;
+                }
+            }
+            else
+            {
+                _coyoteTimer -= Time.deltaTime;
+            }
+
+            HandleSlideAndCrouch(moveInput, crouchPressed, crouchHeld);
+            HandleHorizontalMovement(moveInput);
+            HandleJump();
+            ApplyGravityAndMove();
+            UpdateDimensions();
+            UpdateState(moveInput);
+            UpdateCameraFeedback();
+        }
+
+        private void HandleCursorToggle()
+        {
+            var kb = Keyboard.current;
+            if (kb != null && kb.escapeKey.wasPressedThisFrame)
+            {
+                LockCursor(!_cursorLocked);
+            }
+        }
+
+        private void LockCursor(bool locked)
+        {
+            _cursorLocked = locked;
+            Cursor.lockState = locked ? CursorLockMode.Locked : CursorLockMode.None;
+            Cursor.visible = !locked;
+        }
+
+        private void HandleLook()
+        {
+            var mouse = Mouse.current;
+            if (mouse == null || cameraPivot == null) return;
+
+            Vector2 delta = mouse.delta.ReadValue();
+            _yaw += delta.x * mouseSensitivity;
+            _pitch = Mathf.Clamp(_pitch - delta.y * mouseSensitivity, -maxPitch, maxPitch);
+
+            transform.rotation = Quaternion.Euler(0f, _yaw, 0f);
+            cameraPivot.localRotation = Quaternion.Euler(_pitch, 0f, 0f);
+        }
+
+        private void ReadMovementInputs(out Vector2 moveInput, out bool sprintPressed, out bool crouchPressed, out bool crouchHeld, out bool jumpPressed, out bool jumpHeld)
+        {
+            moveInput = Vector2.zero;
+            sprintPressed = false;
+            crouchPressed = false;
+            crouchHeld = false;
+            jumpPressed = false;
+            jumpHeld = false;
+
+            var kb = Keyboard.current;
+            if (kb == null) return;
+
+            float x = (kb.dKey.isPressed ? 1f : 0f) - (kb.aKey.isPressed ? 1f : 0f);
+            float y = (kb.wKey.isPressed ? 1f : 0f) - (kb.sKey.isPressed ? 1f : 0f);
+            moveInput = Vector2.ClampMagnitude(new Vector2(x, y), 1f);
+
+            sprintPressed = kb.leftShiftKey.wasPressedThisFrame;
+            crouchPressed = kb.leftCtrlKey.wasPressedThisFrame || kb.cKey.wasPressedThisFrame;
+            crouchHeld = kb.leftCtrlKey.isPressed || kb.cKey.isPressed;
+            jumpPressed = kb.spaceKey.wasPressedThisFrame;
+            jumpHeld = kb.spaceKey.isPressed;
+        }
+
+        private void HandleSlideAndCrouch(Vector2 moveInput, bool crouchPressed, bool crouchHeld)
+        {
+            if (!_isSliding && crouchPressed && IsGrounded && _slideCooldownTimer <= 0f && _isSprinting && moveInput.sqrMagnitude > 0.01f)
+            {
+                Vector3 dir = (transform.right * moveInput.x + transform.forward * moveInput.y);
+                _slideDirection = dir.normalized;
+                _isSliding = true;
+                _isSprinting = false;
+                _isCrouching = true;
+                _slideTimer = slideDuration;
+                _horizontalVelocity = _slideDirection * Mathf.Max(slideInitialSpeed, HorizontalSpeed + 3f);
+                return;
+            }
+
+            if (_isSliding)
+            {
+                _slideTimer -= Time.deltaTime;
+                float t = 1f - Mathf.Clamp01(_slideTimer / slideDuration);
+                float targetSlideSpeed = Mathf.Lerp(slideInitialSpeed, slideMinSpeed, t);
+                _horizontalVelocity = _slideDirection * targetSlideSpeed;
+
+                if (_slideTimer <= 0f || (!IsGrounded && _verticalVelocity > 0.5f))
+                {
+                    StopSlide(crouchHeld);
+                }
+            }
+            else
+            {
+                if (crouchHeld)
+                {
+                    _isCrouching = true;
+                    _isSprinting = false;
+                }
+                else if (_isCrouching && CanStandUp())
+                {
+                    _isCrouching = false;
+                }
+            }
+        }
+
+        private void StopSlide(bool keepCrouch)
+        {
+            _isSliding = false;
+            _slideCooldownTimer = slideCooldown;
+            _isCrouching = keepCrouch || !CanStandUp();
+            _isSprinting = !_isCrouching;
+        }
+
+        private void HandleHorizontalMovement(Vector2 moveInput)
+        {
+            if (_isSliding) return;
+
+            Vector3 desiredDir = (transform.right * moveInput.x + transform.forward * moveInput.y);
+            bool hasInput = desiredDir.sqrMagnitude > 0.001f;
+
+            float targetSpeed = 0f;
+            if (hasInput)
+            {
+                if (_isCrouching) targetSpeed = crouchSpeed;
+                else if (_isSprinting) targetSpeed = sprintSpeed;
+                else targetSpeed = walkSpeed;
+            }
+
+            if (IsGrounded)
+            {
+                if (!hasInput)
+                {
+                    _currentGroundSpeed = 0f;
+                    _smoothedMoveDir = Vector3.zero;
+                    _horizontalVelocity = Vector3.zero;
+                    return;
+                }
+
+                Vector3 dirNorm = desiredDir.normalized;
+                if (_smoothedMoveDir.sqrMagnitude < 0.01f)
+                {
+                    _smoothedMoveDir = dirNorm;
+                    _currentGroundSpeed = targetSpeed;
+                }
+                else
+                {
+                    float dot = Vector3.Dot(_smoothedMoveDir.normalized, dirNorm);
+                    if (dot < -0.35f)
+                    {
+                        _currentGroundSpeed = Mathf.Min(_currentGroundSpeed, targetSpeed * sharpTurnSpeedFactor);
+                        _smoothedMoveDir = dirNorm;
+                    }
+                    else
+                    {
+                        _smoothedMoveDir = Vector3.Slerp(_smoothedMoveDir.normalized, dirNorm, 8f * Time.deltaTime);
+                    }
+                }
+
+                if (_currentGroundSpeed > targetSpeed)
+                {
+                    _currentGroundSpeed = targetSpeed;
+                }
+                _currentGroundSpeed = Mathf.MoveTowards(_currentGroundSpeed, targetSpeed, sharpTurnRecoveryRate * Time.deltaTime);
+                _horizontalVelocity = dirNorm * _currentGroundSpeed;
+            }
+            else
+            {
+                Vector3 targetVel = hasInput ? desiredDir.normalized * targetSpeed : Vector3.zero;
+                if (hasInput)
+                {
+                    _horizontalVelocity = Vector3.MoveTowards(_horizontalVelocity, targetVel, airAcceleration * Time.deltaTime);
+                }
+            }
+        }
+
+        private void HandleJump()
+        {
+            if (_jumpBufferTimer > 0f && _coyoteTimer > 0f)
+            {
+                _verticalVelocity = Mathf.Sqrt(jumpHeight * -2f * gravity);
+                _coyoteTimer = 0f;
+                _jumpBufferTimer = 0f;
+
+                if (_isSliding)
+                {
+                    _horizontalVelocity *= slideJumpBoost;
+                    StopSlide(false);
+                }
+            }
+        }
+
+        private void ApplyGravityAndMove()
+        {
+            _verticalVelocity += gravity * Time.deltaTime;
+            Vector3 velocity = _horizontalVelocity + Vector3.up * _verticalVelocity;
+            _controller.Move(velocity * Time.deltaTime);
+        }
+
+        private void UpdateDimensions()
+        {
+            float targetHeight = _isCrouching ? crouchHeight : standingHeight;
+            _controller.height = Mathf.Lerp(_controller.height, targetHeight, 14f * Time.deltaTime);
+            _controller.center = new Vector3(0f, _controller.height * 0.5f, 0f);
+
+            if (cameraPivot != null)
+            {
+                float targetCamY = _isCrouching ? crouchCameraY : standingCameraY;
+                Vector3 pos = cameraPivot.localPosition;
+                pos.y = Mathf.Lerp(pos.y, targetCamY, 14f * Time.deltaTime);
+                cameraPivot.localPosition = pos;
+            }
+        }
+
+        private bool CanStandUp()
+        {
+            float radius = _controller.radius * 0.9f;
+            Vector3 bottom = transform.position + Vector3.up * (crouchHeight * 0.5f);
+            Vector3 top = transform.position + Vector3.up * (standingHeight - radius);
+            return !Physics.CheckCapsule(bottom, top, radius, obstacleMask, QueryTriggerInteraction.Ignore);
+        }
+
+        private bool TryFindMantleTarget(out Vector3 targetPos)
+        {
+            targetPos = Vector3.zero;
+            if (_isMantling) return false;
+
+            Vector3 originLow = transform.position + Vector3.up * mantleMinHeight;
+            Vector3 originMid = transform.position + Vector3.up * 1.15f;
+
+            bool hitWall = Physics.Raycast(originLow, transform.forward, out RaycastHit wallHit, mantleReachDistance, obstacleMask, QueryTriggerInteraction.Ignore)
+                        || Physics.Raycast(originMid, transform.forward, out wallHit, mantleReachDistance, obstacleMask, QueryTriggerInteraction.Ignore);
+
+            if (!hitWall || Vector3.Dot(wallHit.normal, Vector3.up) > 0.5f)
+            {
+                return false;
+            }
+
+            Vector3 ledgeRayStart = transform.position + Vector3.up * mantleMaxHeight + transform.forward * (mantleReachDistance * 0.85f);
+            if (!Physics.Raycast(ledgeRayStart, Vector3.down, out RaycastHit topHit, mantleMaxHeight - mantleMinHeight + 0.2f, obstacleMask, QueryTriggerInteraction.Ignore))
+            {
+                return false;
+            }
+
+            if (topHit.normal.y < 0.72f)
+            {
+                return false;
+            }
+
+            float heightDiff = topHit.point.y - transform.position.y;
+            if (heightDiff < mantleMinHeight || heightDiff > mantleMaxHeight)
+            {
+                return false;
+            }
+
+            Vector3 candidate = topHit.point + Vector3.up * 0.05f;
+            float r = _controller.radius * 0.9f;
+            Vector3 p1 = candidate + Vector3.up * r;
+            Vector3 p2 = candidate + Vector3.up * (standingHeight - r);
+            if (Physics.CheckCapsule(p1, p2, r, obstacleMask, QueryTriggerInteraction.Ignore))
+            {
+                return false;
+            }
+
+            targetPos = candidate;
+            return true;
+        }
+
+        private void StartMantle(Vector3 targetPos)
+        {
+            _isMantling = true;
+            _isSliding = false;
+            _isCrouching = false;
+            _isSprinting = false;
+            _mantleTimer = 0f;
+            _mantleStartPos = transform.position;
+            _mantleEndPos = targetPos;
+            _mantleHeightDiff = Mathf.Max(0f, targetPos.y - transform.position.y);
+
+            if (_mantleHeightDiff <= 1.25f)
+            {
+                _activeMantleDuration = mantleDurationLow;
+            }
+            else if (_mantleHeightDiff <= 1.95f)
+            {
+                _activeMantleDuration = mantleDurationMid;
+            }
+            else
+            {
+                _activeMantleDuration = mantleDurationHigh;
+            }
+
+            _verticalVelocity = 0f;
+            _horizontalVelocity = Vector3.zero;
+            _jumpBufferTimer = 0f;
+            _coyoteTimer = 0f;
+            CurrentState = MovementState.Mantle;
+        }
+
+        private void UpdateMantle()
+        {
+            _mantleTimer += Time.deltaTime;
+            float t = Mathf.Clamp01(_mantleTimer / Mathf.Max(0.05f, _activeMantleDuration));
+
+            float verticalT;
+            float forwardT;
+
+            if (_mantleHeightDiff <= 1.25f)
+            {
+                // Knee-height: quick, smooth vault
+                verticalT = Mathf.Clamp01(t / 0.65f);
+                forwardT = Mathf.Clamp01((t - 0.2f) / 0.8f);
+            }
+            else
+            {
+                // Head/high ledge: brief hang on straight arms (0..0.18), slow pull-up (0.18..0.78), then step onto ledge (0.72..1.0)
+                verticalT = Mathf.Clamp01((t - 0.16f) / 0.62f);
+                forwardT = Mathf.Clamp01((t - 0.70f) / 0.30f);
+            }
+
+            float verticalSmooth = verticalT * verticalT * (3f - 2f * verticalT);
+            float forwardSmooth = forwardT * forwardT * (3f - 2f * forwardT);
+
+            float y = Mathf.Lerp(_mantleStartPos.y, _mantleEndPos.y, verticalSmooth);
+            Vector3 xz = Vector3.Lerp(
+                new Vector3(_mantleStartPos.x, 0f, _mantleStartPos.z),
+                new Vector3(_mantleEndPos.x, 0f, _mantleEndPos.z),
+                forwardSmooth);
+
+            Vector3 nextPos = new Vector3(xz.x, y, xz.z);
+            _controller.enabled = false;
+            transform.position = nextPos;
+            _controller.enabled = true;
+
+            if (t >= 1f)
+            {
+                _isMantling = false;
+                _jumpBufferTimer = 0f;
+                _coyoteTimer = 0f;
+                _verticalVelocity = -2f;
+            }
+        }
+
+        private void UpdateState(Vector2 moveInput)
+        {
+            if (_isMantling) CurrentState = MovementState.Mantle;
+            else if (_isSliding) CurrentState = MovementState.Slide;
+            else if (!IsGrounded) CurrentState = MovementState.Air;
+            else if (_isCrouching) CurrentState = MovementState.Crouch;
+            else if (moveInput.sqrMagnitude < 0.01f && HorizontalSpeed < 0.2f) CurrentState = MovementState.Idle;
+            else if (_isSprinting) CurrentState = MovementState.Sprint;
+            else CurrentState = MovementState.Walk;
+        }
+
+        private void UpdateCameraFeedback()
+        {
+            if (playerCamera == null) return;
+
+            float targetFov = baseFov;
+            if (CurrentState == MovementState.Slide) targetFov = slideFov;
+            else if (CurrentState == MovementState.Sprint) targetFov = sprintFov;
+
+            playerCamera.fieldOfView = Mathf.Lerp(playerCamera.fieldOfView, targetFov, 10f * Time.deltaTime);
+
+            float targetRoll = _isSliding ? slideCameraTilt : 0f;
+            Vector3 euler = playerCamera.transform.localEulerAngles;
+            float currentZ = euler.z > 180f ? euler.z - 360f : euler.z;
+            float nextZ = Mathf.Lerp(currentZ, targetRoll, 12f * Time.deltaTime);
+            playerCamera.transform.localEulerAngles = new Vector3(euler.x, euler.y, nextZ);
+        }
+    }
+}
