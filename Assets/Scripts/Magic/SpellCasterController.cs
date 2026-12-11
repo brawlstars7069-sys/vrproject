@@ -1,0 +1,887 @@
+using System;
+using System.Collections.Generic;
+using UnityEngine;
+using UnityEngine.InputSystem;
+using MageArena.Combat;
+using MageArena.Movement;
+
+namespace MageArena.Magic
+{
+    public class SpellCasterController : MonoBehaviour
+    {
+        [Header("Configuration")]
+        [SerializeField] private SpellDatabase spellDatabase;
+        [SerializeField] private MageMovementController movement;
+        [SerializeField] private CombatTarget selfTarget;
+        [SerializeField] private Transform castOrigin;
+
+        private readonly ElementalComboBuffer _comboBuffer = new ElementalComboBuffer();
+        private CombatMode _currentMode = CombatMode.Melee;
+        private float _meleeCooldownTimer;
+
+        // Channeled 13 (Steam) state
+        private bool _isChannelingSteam;
+        private SpellDefinition _activeSteamSpell;
+        private float _steamTickAccum;
+        private GameObject _steamVisualCone;
+
+        public CombatMode CurrentMode => _currentMode;
+        public ElementalComboBuffer ComboBuffer => _comboBuffer;
+        public SpellDatabase Database => spellDatabase;
+        public CombatTarget SelfTarget => selfTarget;
+        public bool IsChannelingSteam => _isChannelingSteam;
+        public bool IsCombatBlocked =>
+            (movement != null && (movement.IsMantling || movement.IsStunned)) ||
+            (selfTarget != null && selfTarget.Model != null && selfTarget.Model.IsStunned);
+
+        public SpellDefinition CurrentPreparedSpell =>
+            spellDatabase != null && _comboBuffer.HasCombo
+                ? spellDatabase.GetSpell(_comboBuffer.GetCanonicalCode())
+                : null;
+
+        private void Awake()
+        {
+            if (movement == null) movement = GetComponent<MageMovementController>();
+            if (selfTarget == null) selfTarget = GetComponent<CombatTarget>();
+            if (castOrigin == null && movement != null && movement.PlayerCamera != null)
+            {
+                castOrigin = movement.PlayerCamera.transform;
+            }
+            if (spellDatabase != null && selfTarget != null && selfTarget.MatrixConfig == null)
+            {
+                selfTarget.SetConfig(spellDatabase.matrixConfig);
+            }
+        }
+
+        private void OnDestroy()
+        {
+            if (_steamVisualCone != null)
+            {
+                Destroy(_steamVisualCone);
+                _steamVisualCone = null;
+            }
+        }
+
+        private void Update()
+        {
+            if (_meleeCooldownTimer > 0f)
+            {
+                _meleeCooldownTimer -= Time.deltaTime;
+            }
+
+            var kb = Keyboard.current;
+            var mouse = Mouse.current;
+            if (kb == null || mouse == null) return;
+
+            // Block casting & melee attacks during Mantle or Stun
+            if (IsCombatBlocked)
+            {
+                if (_isChannelingSteam) StopSteamChannel(true);
+                return;
+            }
+
+            // Don't accept combat inputs when cursor is unlocked (paused / UI)
+            if (movement != null && !movement.IsCursorLocked)
+            {
+                if (_isChannelingSteam) StopSteamChannel(true);
+                return;
+            }
+
+            // Q toggles Magic / Melee mode
+            if (kb.qKey.wasPressedThisFrame)
+            {
+                StopSteamChannel(true);
+                _currentMode = _currentMode == CombatMode.Magic ? CombatMode.Melee : CombatMode.Magic;
+            }
+
+            // R clears current elemental combo
+            if (kb.rKey.wasPressedThisFrame && _currentMode == CombatMode.Magic)
+            {
+                StopSteamChannel(false);
+                _comboBuffer.Clear();
+            }
+
+            if (_currentMode == CombatMode.Melee)
+            {
+                if (mouse.leftButton.wasPressedThisFrame && _meleeCooldownTimer <= 0f)
+                {
+                    PerformMeleePunch();
+                }
+                return;
+            }
+
+            // Magic Mode: 1 = Water, 2 = Storm, 3 = Flame (Invoker FIFO 3 slots)
+            if (!_isChannelingSteam)
+            {
+                if (kb.digit1Key.wasPressedThisFrame) _comboBuffer.AddElement(ElementType.Water);
+                if (kb.digit2Key.wasPressedThisFrame) _comboBuffer.AddElement(ElementType.Storm);
+                if (kb.digit3Key.wasPressedThisFrame) _comboBuffer.AddElement(ElementType.Flame);
+            }
+
+            // Active channeled Steam (13) while holding LMB
+            if (_isChannelingSteam)
+            {
+                if (mouse.leftButton.isPressed)
+                {
+                    UpdateSteamChannel(Time.deltaTime);
+                }
+                else
+                {
+                    StopSteamChannel(true);
+                }
+                return;
+            }
+
+            // LMB — Attack cast
+            if (mouse.leftButton.wasPressedThisFrame && _comboBuffer.HasCombo)
+            {
+                var spell = CurrentPreparedSpell;
+                if (spell != null)
+                {
+                    if (spell.lmbIsChanneled && spell.lmbBehavior == SpellLmbBehavior.SteamStream)
+                    {
+                        StartSteamChannel(spell);
+                    }
+                    else
+                    {
+                        CastLmbSpell(spell);
+                        _comboBuffer.Clear();
+                    }
+                }
+            }
+            // RMB — Self cast
+            else if (mouse.rightButton.wasPressedThisFrame && _comboBuffer.HasCombo)
+            {
+                var spell = CurrentPreparedSpell;
+                if (spell != null)
+                {
+                    CastRmbSpell(spell);
+                    _comboBuffer.Clear();
+                }
+            }
+        }
+
+        private void PerformMeleePunch()
+        {
+            var cfg = spellDatabase != null ? spellDatabase.matrixConfig : null;
+            float dmg = cfg != null ? cfg.meleeDamage : 20f;
+            float range = cfg != null ? cfg.meleeRange : 2.4f;
+            float cd = cfg != null ? cfg.meleeCooldown : 0.45f;
+            _meleeCooldownTimer = cd;
+
+            Vector3 origin = GetMuzzleOrigin();
+            Vector3 dir = GetAimDirectionFromMuzzle(origin, range + 4f);
+
+            if (movement != null) movement.ApplyAimKick(-1.2f, 0.8f);
+
+            if (SphereCastIgnoringOwner(origin, 0.35f, dir, range, out RaycastHit hit))
+            {
+                var target = hit.collider.GetComponentInParent<CombatTarget>();
+                if (target != null && target != selfTarget)
+                {
+                    Color color = cfg != null ? cfg.meleeColor : Color.white;
+                    target.Model.DealDamage(dmg, false, cfg, color, "MELEE");
+                    SpellVfxHelper.SpawnBurst(hit.point, color, 0.35f, 0.14f);
+                }
+                else
+                {
+                    SpellVfxHelper.SpawnBurst(hit.point, Color.gray, 0.2f, 0.12f);
+                }
+            }
+        }
+
+        private void CastLmbSpell(SpellDefinition spell)
+        {
+            var cfg = spellDatabase.matrixConfig;
+            Transform aim = GetAimTransform();
+            Vector3 origin = GetMuzzleOrigin();
+            Vector3 dir = GetAimDirectionFromMuzzle(origin, Mathf.Max(20f, spell.lmbRange));
+
+            switch (spell.lmbBehavior)
+            {
+                case SpellLmbBehavior.WaterBolt: // 1
+                    SpellProjectile.Spawn(origin, dir * spell.lmbProjectileSpeed, 0.28f, 0.22f, 0f, 3f, spell.primaryColor, selfTarget, (pos, target) =>
+                    {
+                        if (target != null)
+                        {
+                            ElementalDamageResolver.ResolveElementHit(
+                                target.Model, cfg, ElementType.Water, spell.lmbBaseDamage, false,
+                                customWetDuration: spell.lmbWetDuration,
+                                customWaterVsElectrifiedBonus: spell.lmbBonusVsElectrified > 0f ? spell.lmbBonusVsElectrified : -1f,
+                                extinguishAnyBurnStrength: spell.lmbExtinguishEnhancedBurn);
+                        }
+                    });
+                    break;
+
+                case SpellLmbBehavior.TwinWaterStreams: // 11
+                    int streamCount = Mathf.Max(1, spell.lmbProjectileCount);
+                    float perStreamDmg = spell.lmbBaseDamage / streamCount;
+                    for (int i = 0; i < streamCount; i++)
+                    {
+                        float spreadOffset = streamCount > 1 ? Mathf.Lerp(-0.22f, 0.22f, i / (float)(streamCount - 1)) : 0f;
+                        Vector3 sideOffset = aim.right * spreadOffset;
+                        SpellProjectile.Spawn(origin + sideOffset, dir * spell.lmbProjectileSpeed, 0.24f, 0.22f, 0f, 3f, spell.primaryColor, selfTarget, (pos, target) =>
+                        {
+                            if (target != null)
+                            {
+                                ElementalDamageResolver.ResolveElementHit(
+                                    target.Model, cfg, ElementType.Water, perStreamDmg, false,
+                                    customWetDuration: spell.lmbWetDuration,
+                                    customWaterVsElectrifiedBonus: spell.lmbBonusVsElectrified > 0f ? spell.lmbBonusVsElectrified : -1f,
+                                    extinguishAnyBurnStrength: spell.lmbExtinguishEnhancedBurn);
+                            }
+                        });
+                    }
+                    break;
+
+                case SpellLmbBehavior.StormBolt: // 2
+                    FireLightningHitscan(origin, dir, spell, cfg, false);
+                    break;
+
+                case SpellLmbBehavior.ChainLightning: // 22
+                    FireLightningHitscan(origin, dir, spell, cfg, true);
+                    break;
+
+                case SpellLmbBehavior.Fireball: // 3
+                case SpellLmbBehavior.FirestormOrb: // 33
+                case SpellLmbBehavior.PlasmaOrb: // 23
+                    float orbSize = spell.lmbBehavior == SpellLmbBehavior.Fireball ? 0.35f : 0.55f;
+                    SpellProjectile.Spawn(origin, dir * spell.lmbProjectileSpeed, orbSize, orbSize * 0.6f, 0f, 4f, spell.primaryColor, selfTarget, (pos, target) =>
+                    {
+                        if (target != null)
+                        {
+                            ElementalDamageResolver.ResolveElementHit(
+                                target.Model, cfg, ElementType.Flame, spell.lmbBaseDamage, false,
+                                customBurnDps: spell.lmbBurnDps,
+                                customBurnDuration: spell.lmbBurnDuration,
+                                customBurnExtendMax: spell.lmbBurnExtendMax,
+                                burnTier: spell.lmbBurnTier,
+                                customSteamBonus: spell.lmbBonusVsWet,
+                                customBurningFlashBonus: spell.lmbBonusVsBurning);
+                        }
+                    });
+                    break;
+
+                case SpellLmbBehavior.ShockingWater: // 12
+                    SpellProjectile.Spawn(origin, dir * spell.lmbProjectileSpeed, 0.34f, 0.25f, 0f, 3f, spell.primaryColor, selfTarget, (pos, target) =>
+                    {
+                        SpellVfxHelper.SpawnLightningArc(origin, pos, spell.secondaryColor, 0.09f, 0.16f);
+                        if (target != null)
+                        {
+                            target.Model.RemoveWet();
+                            target.Model.DealDamage(spell.lmbBaseDamage, false, cfg, spell.primaryColor, "SHOCK WATER");
+                        }
+                    });
+                    break;
+
+                case SpellLmbBehavior.TsunamiWave: // 111
+                    Vector3 flatDir = new Vector3(dir.x, 0f, dir.z);
+                    if (flatDir.sqrMagnitude < 0.001f) flatDir = transform.forward;
+                    SpellAreaHazard.SpawnTsunamiWave(
+                        transform.position + flatDir.normalized * 1.4f,
+                        flatDir.normalized,
+                        spell.lmbRadius,
+                        spell.lmbProjectileSpeed,
+                        spell.lmbDuration,
+                        spell.lmbBaseDamage,
+                        selfTarget,
+                        cfg);
+                    break;
+
+                case SpellLmbBehavior.ElectricWhirlpool: // 112
+                    Vector3 whirlPos = FindTargetGroundPoint(aim, spell.lmbRange);
+                    float whirlOwnerDmg = spell.rmbSelfDamage > 0f ? spell.rmbSelfDamage : spell.lmbBaseDamage * cfg.selfHazardDamageMultiplier;
+                    SpellAreaHazard.SpawnWhirlpool(
+                        whirlPos,
+                        spell.lmbRadius,
+                        spell.lmbDuration,
+                        spell.lmbBaseDamage,
+                        spell.lmbPullForce,
+                        spell.lmbStunDuration,
+                        true,
+                        whirlOwnerDmg,
+                        selfTarget,
+                        cfg);
+                    break;
+
+                case SpellLmbBehavior.BoilingWater: // 113
+                    FireBoilingWaterJet(origin, dir, spell, cfg);
+                    break;
+
+                case SpellLmbBehavior.TripleLightning: // 122
+                    FireTripleLightningBurst(origin, dir, spell, cfg);
+                    break;
+
+                case SpellLmbBehavior.TrinityBolt: // 123
+                    SpellProjectile.Spawn(origin, dir * spell.lmbProjectileSpeed, 0.42f, 0.3f, 0f, 3.5f, spell.primaryColor, selfTarget, (pos, target) =>
+                    {
+                        if (target != null)
+                        {
+                            ElementalDamageResolver.ResolveTrinity123Lmb(target.Model, spell, cfg);
+                        }
+                    });
+                    break;
+
+                case SpellLmbBehavior.LavaGrenade: // 133
+                    Vector3 throwVel = dir * spell.lmbProjectileSpeed + Vector3.up * 4.5f;
+                    SpellProjectile.Spawn(origin, throwVel, 0.35f, 0.25f, -18f, 4f, spell.primaryColor, selfTarget, (pos, target) =>
+                    {
+                        SpellAreaHazard.SpawnLavaPool(
+                            SnapToGround(pos),
+                            spell.lmbHazardRadius,
+                            spell.lmbHazardDuration,
+                            spell.lmbHazardDps,
+                            spell.lmbSlowPercent,
+                            cfg.selfHazardDamageMultiplier,
+                            selfTarget,
+                            cfg);
+                    });
+                    break;
+
+                case SpellLmbBehavior.SkyWrathAoE: // 222
+                    Vector3 strikePoint = FindTargetGroundPoint(aim, spell.lmbRange);
+                    SpellVfxHelper.SpawnLightningArc(strikePoint + Vector3.up * 16f, strikePoint, spell.primaryColor, 0.45f, 0.35f);
+                    SpellVfxHelper.SpawnRing(strikePoint, spell.lmbRadius, spell.primaryColor, 0.45f);
+                    Collider[] skyCols = Physics.OverlapSphere(strikePoint, spell.lmbRadius, ~0, QueryTriggerInteraction.Ignore);
+                    var hitSky = new HashSet<CombatTarget>();
+                    foreach (var col in skyCols)
+                    {
+                        var t = col.GetComponentInParent<CombatTarget>();
+                        if (t == null || !hitSky.Add(t)) continue;
+                        bool isSelf = t == selfTarget;
+                        t.Model.RemoveWet();
+                        t.Model.RemoveBurning(true, cfg);
+                        float skyDmg = isSelf ? spell.lmbBaseDamage * cfg.selfHazardDamageMultiplier : spell.lmbBaseDamage;
+                        t.Model.DealDamage(skyDmg, isSelf, cfg, spell.primaryColor, "SKY WRATH");
+                        t.ApplyAimKick();
+                    }
+                    break;
+
+                case SpellLmbBehavior.FireTornado: // 223
+                    Vector3 flatTornadoDir = new Vector3(dir.x, 0f, dir.z);
+                    if (flatTornadoDir.sqrMagnitude < 0.001f) flatTornadoDir = transform.forward;
+                    SpellFireTornado.Spawn(
+                        SnapToGround(transform.position + flatTornadoDir.normalized * 1.6f),
+                        flatTornadoDir.normalized,
+                        spell.lmbProjectileSpeed,
+                        spell.lmbRadius,
+                        spell.lmbDuration,
+                        spell.lmbBaseDamage,
+                        spell.lmbBurnDps,
+                        spell.lmbBurnDuration,
+                        spell.lmbPullForce,
+                        spell.lmbUpwardLaunch,
+                        selfTarget,
+                        cfg);
+                    break;
+
+                case SpellLmbBehavior.MagmaOrb: // 233
+                    SpellProjectile.Spawn(origin, dir * spell.lmbProjectileSpeed, 0.58f, 0.38f, -2.5f, 5f, spell.primaryColor, selfTarget, (pos, target) =>
+                    {
+                        if (target != null)
+                        {
+                            if (target.Model.HasWet && target.Model.FireBlockCharges > 0)
+                            {
+                                target.Model.ConsumeFireBlockCharge();
+                            }
+                            else
+                            {
+                                target.Model.RemoveWet();
+                                target.Model.ApplyBurning(spell.lmbBurnDps, spell.lmbBurnDuration, 1, false);
+                                target.Model.DealDamage(spell.lmbBaseDamage, false, cfg, spell.primaryColor, "MAGMA");
+                            }
+                        }
+                        SpellAreaHazard.SpawnLavaPool(
+                            SnapToGround(pos),
+                            spell.lmbHazardRadius,
+                            spell.lmbHazardDuration,
+                            spell.lmbHazardDps,
+                            spell.lmbSlowPercent,
+                            cfg.selfHazardDamageMultiplier,
+                            selfTarget,
+                            cfg);
+                    });
+                    break;
+
+                case SpellLmbBehavior.IncinerateBlast: // 333
+                    Vector3 blastEnd = origin + dir * spell.lmbRange;
+                    if (SphereCastIgnoringOwner(origin, 0.45f, dir, spell.lmbRange, out RaycastHit incHit))
+                    {
+                        blastEnd = incHit.point;
+                        var target = incHit.collider.GetComponentInParent<CombatTarget>();
+                        if (target != null && target != selfTarget)
+                        {
+                            ElementalDamageResolver.ResolveIncinerate333Lmb(target.Model, spell, cfg);
+                        }
+                    }
+                    SpellVfxHelper.SpawnBurst(blastEnd, spell.primaryColor, spell.lmbRadius, 0.35f);
+                    break;
+            }
+        }
+
+        private void CastRmbSpell(SpellDefinition spell)
+        {
+            if (selfTarget == null || spellDatabase == null) return;
+            var cfg = spellDatabase.matrixConfig;
+            Transform aim = GetAimTransform();
+
+            switch (spell.rmbBehavior)
+            {
+                case SpellRmbBehavior.SelfWater: // 1, 11
+                    ElementalDamageResolver.ResolveElementHit(
+                        selfTarget.Model, cfg, ElementType.Water, spell.rmbSelfDamage, true,
+                        customWetDuration: spell.rmbWetDuration,
+                        fireBlockCharges: spell.rmbFireBlockCharges,
+                        extinguishAnyBurnStrength: spell.rmbExtinguishEnhancedBurn,
+                        applyWetAfterExtinguish: spell.rmbApplyWetAfterExtinguish);
+                    SpellVfxHelper.SpawnBurst(transform.position + Vector3.up, spell.primaryColor, 1.1f, 0.25f);
+                    break;
+
+                case SpellRmbBehavior.SelfStorm: // 2, 22
+                    var stormRes = ElementalDamageResolver.ResolveElementHit(
+                        selfTarget.Model, cfg, ElementType.Storm, spell.rmbSelfDamage, true,
+                        customStormVsClean: spell.rmbSelfDamage,
+                        customStormVsWetOrBurn: spell.rmbSelfDamageIfStatus,
+                        customStormVsElectrified: spell.rmbSelfDamageIfElectrified > 0f ? spell.rmbSelfDamageIfElectrified : cfg.stormVsElectrifiedDamage);
+                    if (spell.rmbStatusImmunityDuration > 0f)
+                    {
+                        selfTarget.Model.ApplyStatusImmunity(spell.rmbStatusImmunityDuration);
+                    }
+                    if (stormRes.AppliedAimKick) selfTarget.ApplyAimKick();
+                    SpellVfxHelper.SpawnLightningArc(transform.position + Vector3.up * 6f, transform.position + Vector3.up, spell.primaryColor, 0.16f, 0.2f);
+                    break;
+
+                case SpellRmbBehavior.SelfFlame: // 3, 33
+                    ElementalDamageResolver.ResolveElementHit(
+                        selfTarget.Model, cfg, ElementType.Flame, 0f, true,
+                        customBurnDps: spell.rmbBurnDps,
+                        customBurnDuration: spell.rmbBurnDuration,
+                        burnTier: spell.rmbBurnTier);
+                    SpellVfxHelper.SpawnBurst(transform.position + Vector3.up, spell.primaryColor, 1.1f, 0.25f);
+                    break;
+
+                case SpellRmbBehavior.SelfDashForward: // 12
+                    selfTarget.Model.RemoveBurning(true, cfg);
+                    if (spell.rmbSelfDamage > 0f)
+                    {
+                        selfTarget.Model.DealDamage(spell.rmbSelfDamage, true, cfg, spell.primaryColor, "DASH");
+                    }
+                    Vector3 startPos = transform.position + Vector3.up;
+                    if (movement != null)
+                    {
+                        movement.ApplyDash(aim.forward, spell.rmbMobilityDistance, spell.rmbMobilityDuration);
+                    }
+                    SpellVfxHelper.SpawnLightningArc(startPos, startPos + aim.forward * spell.rmbMobilityDistance, spell.secondaryColor, 0.14f, 0.28f);
+                    break;
+
+                case SpellRmbBehavior.SelfSteamLaunch: // 13
+                    selfTarget.Model.RemoveBurning(true, cfg);
+                    if (movement != null) movement.ApplyVerticalLaunch(spell.rmbLaunchVelocity);
+                    SpellVfxHelper.SpawnBurst(transform.position, spell.primaryColor, 1.4f, 0.3f);
+                    break;
+
+                case SpellRmbBehavior.SelfDiagonalBurst: // 23
+                    if (movement != null)
+                    {
+                        movement.ApplyDash(aim.forward, spell.rmbMobilityDistance, spell.rmbMobilityDuration);
+                    }
+                    SpellVfxHelper.SpawnBurst(transform.position + Vector3.up * 0.5f, spell.primaryColor, 1.3f, 0.25f);
+                    break;
+
+                case SpellRmbBehavior.SelfWaterPlatform: // 111
+                    selfTarget.Model.RemoveBurning(true, cfg);
+                    SpellWaterPlatform.Spawn(transform.position, spell.rmbRadius, spell.rmbDuration, spell.primaryColor);
+                    Collider[] extCols = Physics.OverlapSphere(transform.position, spell.rmbRadius, ~0, QueryTriggerInteraction.Ignore);
+                    foreach (var col in extCols)
+                    {
+                        var t = col.GetComponentInParent<CombatTarget>();
+                        if (t != null) t.Model.RemoveBurning(true, cfg);
+                    }
+                    break;
+
+                case SpellRmbBehavior.SelfWhirlpool: // 112
+                    SpellAreaHazard.SpawnWhirlpool(
+                        SnapToGround(transform.position),
+                        spell.rmbRadius,
+                        spell.rmbDuration,
+                        spell.lmbBaseDamage,
+                        spell.lmbPullForce,
+                        spell.lmbStunDuration,
+                        true,
+                        spell.rmbSelfDamage,
+                        selfTarget,
+                        cfg);
+                    break;
+
+                case SpellRmbBehavior.SelfGeyserLaunch: // 113
+                    selfTarget.Model.RemoveBurning(true, cfg);
+                    if (spell.rmbSelfDamage > 0f)
+                    {
+                        selfTarget.Model.DealDamage(spell.rmbSelfDamage, true, cfg, spell.primaryColor, "GEYSER");
+                    }
+                    if (movement != null) movement.ApplyVerticalLaunch(spell.rmbLaunchVelocity);
+                    SpellVfxHelper.SpawnBurst(transform.position, spell.primaryColor, 1.6f, 0.35f);
+                    break;
+
+                case SpellRmbBehavior.SelfDirectStrike: // 122
+                    selfTarget.Model.DealDamage(spell.rmbSelfDamage, true, cfg, spell.primaryColor, "SELF SHOCK");
+                    selfTarget.ApplyAimKick();
+                    SpellVfxHelper.SpawnLightningArc(transform.position + Vector3.up * 7f, transform.position + Vector3.up, spell.primaryColor, 0.2f, 0.22f);
+                    break;
+
+                case SpellRmbBehavior.SelfHealKeepDebuffs: // 123
+                    selfTarget.Model.Heal(spell.rmbSelfHeal, cfg);
+                    SpellVfxHelper.SpawnBurst(transform.position + Vector3.up, cfg.healColor, 1.2f, 0.3f);
+                    break;
+
+                case SpellRmbBehavior.SelfLavaPoolUnderFeet: // 133
+                    SpellAreaHazard.SpawnLavaPool(
+                        SnapToGround(transform.position),
+                        spell.rmbHazardRadius,
+                        spell.rmbHazardDuration,
+                        spell.rmbHazardDps,
+                        spell.lmbSlowPercent,
+                        spell.rmbSelfHazardDamageMultiplier,
+                        selfTarget,
+                        cfg);
+                    break;
+
+                case SpellRmbBehavior.SelfSkyCleanseStunAoE: // 222
+                    selfTarget.Model.DealDamage(spell.rmbSelfDamage, true, cfg, spell.primaryColor, "SKY CLEANSE");
+                    selfTarget.Model.RemoveAllDebuffs();
+                    SpellVfxHelper.SpawnLightningArc(transform.position + Vector3.up * 16f, transform.position, spell.primaryColor, 0.4f, 0.32f);
+                    SpellVfxHelper.SpawnRing(transform.position, spell.rmbStunRadius, spell.primaryColor, 0.4f);
+
+                    Collider[] stunCols = Physics.OverlapSphere(transform.position, spell.rmbStunRadius, ~0, QueryTriggerInteraction.Ignore);
+                    var stunnedSet = new HashSet<CombatTarget>();
+                    foreach (var col in stunCols)
+                    {
+                        var t = col.GetComponentInParent<CombatTarget>();
+                        if (t == null || t == selfTarget || !stunnedSet.Add(t)) continue;
+                        t.ApplyStun(spell.rmbStunDuration);
+                    }
+                    break;
+
+                case SpellRmbBehavior.SelfTornadoLift: // 223
+                    selfTarget.Model.ApplyInvulnerability(spell.rmbDuration);
+                    selfTarget.Model.ApplyStun(spell.rmbDuration);
+                    if (movement != null)
+                    {
+                        movement.StartSelfTornadoLift(spell.rmbDuration, spell.rmbTornadoLiftHeight);
+                    }
+                    SpellVfxHelper.SpawnRing(transform.position, 1.6f, spell.primaryColor, spell.rmbDuration);
+                    break;
+
+                case SpellRmbBehavior.SelfRecoilBackLava: // 233
+                    SpellAreaHazard.SpawnLavaPool(
+                        SnapToGround(transform.position),
+                        spell.rmbHazardRadius,
+                        spell.rmbHazardDuration,
+                        spell.rmbHazardDps,
+                        spell.lmbSlowPercent,
+                        cfg.selfHazardDamageMultiplier,
+                        selfTarget,
+                        cfg,
+                        ownerGraceSeconds: 0.35f);
+                    if (movement != null)
+                    {
+                        Vector3 backDir = -aim.forward;
+                        backDir.y = Mathf.Clamp(backDir.y + 0.25f, 0.1f, 0.55f);
+                        movement.ApplyDash(backDir.normalized, spell.rmbMobilityDistance, spell.rmbMobilityDuration);
+                    }
+                    break;
+
+                case SpellRmbBehavior.SelfBurnCleanseAll: // 333
+                    selfTarget.Model.DealDamage(spell.rmbSelfDamage, true, cfg, spell.primaryColor, "PURGE");
+                    selfTarget.Model.RemoveAllDebuffs();
+                    SpellVfxHelper.SpawnBurst(transform.position + Vector3.up, spell.primaryColor, 1.8f, 0.35f);
+                    break;
+            }
+        }
+
+        private void FireLightningHitscan(Vector3 origin, Vector3 dir, SpellDefinition spell, ElementMatrixConfig cfg, bool chain)
+        {
+            Vector3 endPos = origin + dir * spell.lmbRange;
+            CombatTarget primaryTarget = null;
+
+            if (SphereCastIgnoringOwner(origin, 0.28f, dir, spell.lmbRange, out RaycastHit hit))
+            {
+                endPos = hit.point;
+                var t = hit.collider.GetComponentInParent<CombatTarget>();
+                if (t != null && t != selfTarget) primaryTarget = t;
+            }
+
+            SpellVfxHelper.SpawnLightningArc(origin, endPos, spell.primaryColor, chain ? 0.18f : 0.11f, 0.2f);
+            if (primaryTarget == null) return;
+
+            float cleanDmg = spell.lmbDamageVsCleanOverride > 0f ? spell.lmbDamageVsCleanOverride : cfg.stormVsCleanDamage;
+            float reactDmg = spell.lmbDamageVsWetOrBurningOverride > 0f ? spell.lmbDamageVsWetOrBurningOverride : cfg.stormVsWetOrBurningDamage;
+            float elecDmg = spell.lmbDamageVsElectrifiedOverride > 0f ? spell.lmbDamageVsElectrifiedOverride : cfg.stormVsElectrifiedDamage;
+
+            var res = ElementalDamageResolver.ResolveElementHit(
+                primaryTarget.Model, cfg, ElementType.Storm, spell.lmbBaseDamage, false,
+                customStormVsClean: cleanDmg,
+                customStormVsWetOrBurn: reactDmg,
+                customStormVsElectrified: elecDmg);
+            if (res.AppliedAimKick) primaryTarget.ApplyAimKick();
+
+            if (chain && spell.lmbChainTargets > 0)
+            {
+                var hitSet = new HashSet<CombatTarget> { selfTarget, primaryTarget };
+                Collider[] nearby = Physics.OverlapSphere(primaryTarget.CenterPosition, spell.lmbChainRadius, ~0, QueryTriggerInteraction.Ignore);
+                int chained = 0;
+                foreach (var col in nearby)
+                {
+                    if (chained >= spell.lmbChainTargets) break;
+                    var nt = col.GetComponentInParent<CombatTarget>();
+                    if (nt == null || !hitSet.Add(nt)) continue;
+                    chained++;
+                    SpellVfxHelper.SpawnLightningArc(primaryTarget.CenterPosition, nt.CenterPosition, spell.primaryColor, 0.14f, 0.2f);
+                    var cRes = ElementalDamageResolver.ResolveElementHit(
+                        nt.Model, cfg, ElementType.Storm, spell.lmbBaseDamage, false,
+                        customStormVsClean: cleanDmg,
+                        customStormVsWetOrBurn: reactDmg,
+                        customStormVsElectrified: elecDmg);
+                    if (cRes.AppliedAimKick) nt.ApplyAimKick();
+                }
+            }
+        }
+
+        private void FireBoilingWaterJet(Vector3 origin, Vector3 dir, SpellDefinition spell, ElementMatrixConfig cfg)
+        {
+            Vector3 endPos = origin + dir * spell.lmbRange;
+            if (SphereCastIgnoringOwner(origin, 0.35f, dir, spell.lmbRange, out RaycastHit hit))
+            {
+                endPos = hit.point;
+                var t = hit.collider.GetComponentInParent<CombatTarget>();
+                if (t != null && t != selfTarget)
+                {
+                    // 113 Boiling Water: extinguishes normal burning (controlled by lmbExtinguishEnhancedBurn = false), applies Scald
+                    t.Model.RemoveBurning(spell.lmbExtinguishEnhancedBurn, cfg);
+                    t.Model.DealDamage(spell.lmbBaseDamage, false, cfg, spell.primaryColor, "BOIL");
+                    t.Model.ApplyScald(spell.lmbScaldDps, spell.lmbScaldDuration);
+                }
+            }
+            SpellVfxHelper.SpawnLightningArc(origin, endPos, spell.primaryColor, 0.24f, 0.22f);
+            SpellVfxHelper.SpawnBurst(endPos, spell.secondaryColor, 0.9f, 0.25f);
+        }
+
+        private void FireTripleLightningBurst(Vector3 origin, Vector3 dir, SpellDefinition spell, ElementMatrixConfig cfg)
+        {
+            int count = Mathf.Max(1, spell.lmbProjectileCount);
+            var candidates = new List<CombatTarget>();
+
+            if (SphereCastIgnoringOwner(origin, 0.45f, dir, spell.lmbRange, out RaycastHit mainHit))
+            {
+                var primary = mainHit.collider.GetComponentInParent<CombatTarget>();
+                if (primary != null && primary != selfTarget)
+                {
+                    candidates.Add(primary);
+                }
+
+                Collider[] nearby = Physics.OverlapSphere(mainHit.point, spell.lmbChainRadius, ~0, QueryTriggerInteraction.Ignore);
+                foreach (var col in nearby)
+                {
+                    var t = col.GetComponentInParent<CombatTarget>();
+                    if (t != null && t != selfTarget && !candidates.Contains(t))
+                    {
+                        candidates.Add(t);
+                    }
+                }
+            }
+
+            if (candidates.Count == 0)
+            {
+                for (int i = 0; i < count; i++)
+                {
+                    Vector3 spread = (dir + UnityEngine.Random.insideUnitSphere * 0.05f).normalized;
+                    SpellVfxHelper.SpawnLightningArc(origin, origin + spread * spell.lmbRange, spell.primaryColor, 0.12f, 0.22f);
+                }
+                return;
+            }
+
+            for (int i = 0; i < count; i++)
+            {
+                CombatTarget t = candidates[i % candidates.Count];
+                SpellVfxHelper.SpawnLightningArc(origin, t.CenterPosition + UnityEngine.Random.insideUnitSphere * 0.2f, spell.primaryColor, 0.14f, 0.24f);
+                if (t.Model.HasWet && spell.lmbStunDuration > 0f)
+                {
+                    t.ApplyStun(spell.lmbStunDuration);
+                }
+                t.Model.RemoveWet();
+                t.Model.RemoveBurning(true, cfg);
+                t.Model.DealDamage(spell.lmbBaseDamage, false, cfg, spell.primaryColor, "BOLT");
+                t.ApplyAimKick();
+            }
+        }
+
+        private void StartSteamChannel(SpellDefinition spell)
+        {
+            _isChannelingSteam = true;
+            _activeSteamSpell = spell;
+            // Preload accumulator so even a brief click deals an immediate first tick
+            _steamTickAccum = Mathf.Max(0.1f, spell.lmbTickInterval);
+
+            if (_steamVisualCone == null)
+            {
+                _steamVisualCone = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
+                _steamVisualCone.name = "SpellVFX_SteamJet";
+                SpellVfxHelper.DisableAndDestroyCollider(_steamVisualCone);
+                var r = _steamVisualCone.GetComponent<Renderer>();
+                if (r != null) r.sharedMaterial = SpellVfxHelper.GetColorMaterial(spell.primaryColor, true);
+            }
+
+            UpdateSteamVisualTransform(spell.lmbRange);
+            _steamVisualCone.SetActive(true);
+            UpdateSteamChannel(0f);
+        }
+
+        private void UpdateSteamChannel(float dt)
+        {
+            if (_activeSteamSpell == null) return;
+            var cfg = spellDatabase.matrixConfig;
+            Vector3 origin = GetMuzzleOrigin();
+            Vector3 dir = GetAimDirectionFromMuzzle(origin, _activeSteamSpell.lmbRange);
+            float effectiveRange = _activeSteamSpell.lmbRange;
+
+            // Cap steam range at solid walls so it doesn't penetrate cover
+            if (RaycastIgnoringOwner(origin, dir, effectiveRange, out RaycastHit wallHit))
+            {
+                if (wallHit.collider.GetComponentInParent<CombatTarget>() == null)
+                {
+                    effectiveRange = Mathf.Max(0.5f, wallHit.distance);
+                }
+            }
+
+            UpdateSteamVisualTransform(effectiveRange);
+
+            _steamTickAccum += dt;
+            float interval = Mathf.Max(0.1f, _activeSteamSpell.lmbTickInterval);
+            if (_steamTickAccum < interval) return;
+
+            float step = _steamTickAccum;
+            _steamTickAccum = 0f;
+
+            RaycastHit[] hits = Physics.SphereCastAll(origin, _activeSteamSpell.lmbRadius, dir, effectiveRange, ~0, QueryTriggerInteraction.Ignore);
+            var processed = new HashSet<CombatTarget>();
+            foreach (var h in hits)
+            {
+                var target = h.collider.GetComponentInParent<CombatTarget>();
+                if (target == null || target == selfTarget || !processed.Add(target)) continue;
+
+                float distRatio = Mathf.Clamp01(h.distance / Mathf.Max(0.1f, _activeSteamSpell.lmbRange));
+                float dps = Mathf.Lerp(_activeSteamSpell.lmbBaseDamage, _activeSteamSpell.lmbMinFalloffDamage, distRatio);
+                target.Model.RemoveBurning(true, cfg);
+                target.Model.DealDamage(dps * step, false, cfg, cfg.steamColor, "STEAM");
+            }
+        }
+
+        private void UpdateSteamVisualTransform(float range)
+        {
+            if (_steamVisualCone == null) return;
+            Vector3 origin = GetMuzzleOrigin();
+            Vector3 dir = GetAimDirectionFromMuzzle(origin, range);
+            _steamVisualCone.transform.position = origin + dir * (range * 0.5f);
+            _steamVisualCone.transform.rotation = Quaternion.LookRotation(dir, Vector3.up) * Quaternion.Euler(90f, 0f, 0f);
+            _steamVisualCone.transform.localScale = new Vector3(0.75f, range * 0.5f, 0.75f);
+        }
+
+        private void StopSteamChannel(bool clearCombo)
+        {
+            if (!_isChannelingSteam) return;
+            _isChannelingSteam = false;
+            _activeSteamSpell = null;
+            if (_steamVisualCone != null)
+            {
+                _steamVisualCone.SetActive(false);
+            }
+            if (clearCombo)
+            {
+                _comboBuffer.Clear();
+            }
+        }
+
+        private Transform GetAimTransform()
+        {
+            if (castOrigin != null) return castOrigin;
+            if (movement != null && movement.PlayerCamera != null) return movement.PlayerCamera.transform;
+            return transform;
+        }
+
+        private Vector3 GetMuzzleOrigin()
+        {
+            Transform aim = GetAimTransform();
+            // Spawn slightly in front of player's upper torso so both 1st-person and 3rd-person aim accurately without hitting player back
+            return transform.position + Vector3.up * 1.45f + aim.forward * 0.65f;
+        }
+
+        private Vector3 GetAimDirectionFromMuzzle(Vector3 muzzleOrigin, float maxRange)
+        {
+            Transform aim = GetAimTransform();
+            Vector3 aimPoint = aim.position + aim.forward * maxRange;
+            if (RaycastIgnoringOwner(aim.position, aim.forward, maxRange, out RaycastHit hit))
+            {
+                if (hit.distance > 0.8f)
+                {
+                    aimPoint = hit.point;
+                }
+            }
+            Vector3 dir = aimPoint - muzzleOrigin;
+            return dir.sqrMagnitude > 0.001f ? dir.normalized : aim.forward;
+        }
+
+        private bool SphereCastIgnoringOwner(Vector3 origin, float radius, Vector3 dir, float maxDist, out RaycastHit nearestHit)
+        {
+            nearestHit = default;
+            RaycastHit[] hits = Physics.SphereCastAll(origin, radius, dir, maxDist, ~0, QueryTriggerInteraction.Ignore);
+            if (hits.Length == 0) return false;
+            Array.Sort(hits, (a, b) => a.distance.CompareTo(b.distance));
+            foreach (var h in hits)
+            {
+                var t = h.collider.GetComponentInParent<CombatTarget>();
+                if (t != null && t == selfTarget) continue;
+                nearestHit = h;
+                return true;
+            }
+            return false;
+        }
+
+        private bool RaycastIgnoringOwner(Vector3 origin, Vector3 dir, float maxDist, out RaycastHit nearestHit)
+        {
+            nearestHit = default;
+            RaycastHit[] hits = Physics.RaycastAll(origin, dir, maxDist, ~0, QueryTriggerInteraction.Ignore);
+            if (hits.Length == 0) return false;
+            Array.Sort(hits, (a, b) => a.distance.CompareTo(b.distance));
+            foreach (var h in hits)
+            {
+                var t = h.collider.GetComponentInParent<CombatTarget>();
+                if (t != null && t == selfTarget) continue;
+                nearestHit = h;
+                return true;
+            }
+            return false;
+        }
+
+        private Vector3 FindTargetGroundPoint(Transform aim, float maxRange)
+        {
+            if (RaycastIgnoringOwner(aim.position, aim.forward, maxRange, out RaycastHit hit))
+            {
+                return SnapToGround(hit.point);
+            }
+            Vector3 far = aim.position + aim.forward * (maxRange * 0.7f);
+            return SnapToGround(far);
+        }
+
+        private Vector3 SnapToGround(Vector3 point)
+        {
+            RaycastHit[] hits = Physics.RaycastAll(point + Vector3.up * 1.0f, Vector3.down, 40f, ~0, QueryTriggerInteraction.Ignore);
+            Array.Sort(hits, (a, b) => a.distance.CompareTo(b.distance));
+            foreach (var h in hits)
+            {
+                if (h.collider.GetComponentInParent<CombatTarget>() != null) continue;
+                return h.point;
+            }
+            return new Vector3(point.x, 0f, point.z);
+        }
+    }
+}

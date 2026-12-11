@@ -42,7 +42,9 @@ namespace MageArena.UI
 
             if (slideCooldownFill != null)
             {
-                slideCooldownFill.fillAmount = playerMovement.SlideCooldownNormalized;
+                float fill = playerMovement.SlideCooldownNormalized;
+                slideCooldownFill.fillAmount = fill;
+                slideCooldownFill.rectTransform.anchorMax = new Vector2(fill, 1f);
             }
 
             if (mantlePromptText != null)

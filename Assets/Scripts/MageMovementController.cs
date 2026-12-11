@@ -94,11 +94,104 @@ namespace MageArena.Movement
         private bool _isCrouching;
         private bool _cursorLocked = true;
 
+        private bool _isDashing;
+        private float _dashTimer;
+        private float _dashDuration;
+        private Vector3 _dashVelocity;
+
+        private float _stunTimer;
+        private float _tornadoLiftTimer;
+        private float _tornadoLiftDuration;
+        private float _tornadoStartY;
+        private float _tornadoTargetY;
+        private Vector3 _externalPullVelocity;
+
         public MovementState CurrentState { get; private set; } = MovementState.Idle;
         public float HorizontalSpeed => new Vector3(_horizontalVelocity.x, 0f, _horizontalVelocity.z).magnitude;
         public bool IsGrounded => _controller != null && _controller.isGrounded;
+        public bool IsMantling => _isMantling;
+        public bool IsStunned => _stunTimer > 0f || _tornadoLiftTimer > 0f;
+        public bool IsInSelfTornado => _tornadoLiftTimer > 0f;
+        public bool IsCursorLocked => _cursorLocked;
+        public Camera PlayerCamera => playerCamera;
         public bool CanMantle { get; private set; }
+        public float ExternalSpeedMultiplier { get; set; } = 1f;
         public float SlideCooldownNormalized => slideCooldown <= 0f ? 1f : Mathf.Clamp01(1f - (_slideCooldownTimer / slideCooldown));
+
+        public void ApplyVerticalLaunch(float upwardSpeed)
+        {
+            if (_isMantling) return;
+            _isSliding = false;
+            _isDashing = false;
+            _coyoteTimer = 0f;
+            _verticalVelocity = Mathf.Max(_verticalVelocity, upwardSpeed);
+        }
+
+        public void ApplyDash(Vector3 direction, float distance, float duration = 0.16f)
+        {
+            if (_isMantling || direction.sqrMagnitude < 0.0001f) return;
+            _isSliding = false;
+            _isCrouching = false;
+            _isDashing = true;
+            _dashDuration = Mathf.Max(0.05f, duration);
+            _dashTimer = _dashDuration;
+            _dashVelocity = direction.normalized * (distance / _dashDuration);
+            _verticalVelocity = _dashVelocity.y;
+            _horizontalVelocity = new Vector3(_dashVelocity.x, 0f, _dashVelocity.z);
+        }
+
+        public void ApplyPullForce(Vector3 worldAcceleration)
+        {
+            if (_isMantling || _tornadoLiftTimer > 0f) return;
+            _externalPullVelocity += worldAcceleration * Time.deltaTime;
+            if (_externalPullVelocity.magnitude > 16f)
+            {
+                _externalPullVelocity = _externalPullVelocity.normalized * 16f;
+            }
+        }
+
+        public void ApplyStun(float duration)
+        {
+            if (duration <= 0f) return;
+            bool wasStunned = _stunTimer > 0f;
+            _stunTimer = Mathf.Max(_stunTimer, duration);
+            _isSliding = false;
+            _isSprinting = false;
+            if (!wasStunned)
+            {
+                ApplyAimKick(Random.Range(-3.5f, 3.5f), Random.Range(-3.5f, 3.5f));
+            }
+        }
+
+        public void ClearStun()
+        {
+            _stunTimer = 0f;
+        }
+
+        public void StartSelfTornadoLift(float duration, float liftHeight = 4.5f)
+        {
+            _isMantling = false;
+            _isSliding = false;
+            _isDashing = false;
+            _isSprinting = false;
+            _tornadoLiftDuration = Mathf.Max(0.2f, duration);
+            _tornadoLiftTimer = _tornadoLiftDuration;
+            _tornadoStartY = transform.position.y;
+            _tornadoTargetY = _tornadoStartY + liftHeight;
+            _horizontalVelocity = Vector3.zero;
+            _verticalVelocity = 0f;
+        }
+
+        public void ApplyAimKick(float pitchKickDegrees, float yawKickDegrees)
+        {
+            _pitch = Mathf.Clamp(_pitch + pitchKickDegrees, -maxPitch, maxPitch);
+            _yaw += yawKickDegrees;
+            transform.rotation = Quaternion.Euler(0f, _yaw, 0f);
+            if (cameraPivot != null)
+            {
+                cameraPivot.localRotation = Quaternion.Euler(_pitch, 0f, 0f);
+            }
+        }
 
         private void Awake()
         {
@@ -130,9 +223,49 @@ namespace MageArena.Movement
                 _slideCooldownTimer -= Time.deltaTime;
             }
 
+            if (_stunTimer > 0f)
+            {
+                _stunTimer -= Time.deltaTime;
+            }
+
+            if (_tornadoLiftTimer > 0f)
+            {
+                UpdateSelfTornadoLift();
+                UpdateCameraFeedback();
+                _externalPullVelocity = Vector3.zero;
+                return;
+            }
+
             if (_isMantling)
             {
                 UpdateMantle();
+                UpdateCameraFeedback();
+                _externalPullVelocity = Vector3.zero;
+                return;
+            }
+
+            if (_isDashing)
+            {
+                _dashTimer -= Time.deltaTime;
+                _controller.Move(_dashVelocity * Time.deltaTime);
+                if (_dashTimer <= 0f)
+                {
+                    _isDashing = false;
+                    _horizontalVelocity = new Vector3(_dashVelocity.x, 0f, _dashVelocity.z) * 0.45f;
+                    _verticalVelocity = Mathf.Clamp(_dashVelocity.y * 0.35f, -5f, 8f);
+                }
+                UpdateCameraFeedback();
+                _externalPullVelocity = Vector3.zero;
+                return;
+            }
+
+            if (_stunTimer > 0f)
+            {
+                CanMantle = false;
+                _horizontalVelocity = Vector3.MoveTowards(_horizontalVelocity, Vector3.zero, 20f * Time.deltaTime);
+                ApplyGravityAndMove();
+                UpdateDimensions();
+                UpdateState(Vector2.zero);
                 UpdateCameraFeedback();
                 return;
             }
@@ -300,12 +433,13 @@ namespace MageArena.Movement
             Vector3 desiredDir = (transform.right * moveInput.x + transform.forward * moveInput.y);
             bool hasInput = desiredDir.sqrMagnitude > 0.001f;
 
+            float speedMult = Mathf.Clamp(ExternalSpeedMultiplier, 0.1f, 2f);
             float targetSpeed = 0f;
             if (hasInput)
             {
-                if (_isCrouching) targetSpeed = crouchSpeed;
-                else if (_isSprinting) targetSpeed = sprintSpeed;
-                else targetSpeed = walkSpeed;
+                if (_isCrouching) targetSpeed = crouchSpeed * speedMult;
+                else if (_isSprinting) targetSpeed = sprintSpeed * speedMult;
+                else targetSpeed = walkSpeed * speedMult;
             }
 
             if (IsGrounded)
@@ -374,8 +508,26 @@ namespace MageArena.Movement
         private void ApplyGravityAndMove()
         {
             _verticalVelocity += gravity * Time.deltaTime;
-            Vector3 velocity = _horizontalVelocity + Vector3.up * _verticalVelocity;
+            Vector3 velocity = _horizontalVelocity + _externalPullVelocity + Vector3.up * _verticalVelocity;
             _controller.Move(velocity * Time.deltaTime);
+            _externalPullVelocity = Vector3.MoveTowards(_externalPullVelocity, Vector3.zero, 18f * Time.deltaTime);
+        }
+
+        private void UpdateSelfTornadoLift()
+        {
+            _tornadoLiftTimer -= Time.deltaTime;
+            float elapsed = _tornadoLiftDuration - Mathf.Max(0f, _tornadoLiftTimer);
+            float t = Mathf.Clamp01(elapsed / _tornadoLiftDuration);
+            // Smooth rise to peak, hover, gentle drop near end
+            float liftCurve = Mathf.Sin(t * Mathf.PI);
+            float desiredY = Mathf.Lerp(_tornadoStartY, _tornadoTargetY, liftCurve);
+            float deltaY = desiredY - transform.position.y;
+            _controller.Move(new Vector3(0f, deltaY, 0f));
+            CurrentState = MovementState.Air;
+            if (_tornadoLiftTimer <= 0f)
+            {
+                _verticalVelocity = 0f;
+            }
         }
 
         private void UpdateDimensions()

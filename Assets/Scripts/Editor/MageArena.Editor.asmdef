@@ -1,0 +1,19 @@
+{
+  "name": "MageArena.Editor",
+  "rootNamespace": "MageArena.EditorTools",
+  "references": [
+    "MageArena.Runtime",
+    "UnityEngine.UI"
+  ],
+  "includePlatforms": [
+    "Editor"
+  ],
+  "excludePlatforms": [],
+  "allowUnsafeCode": false,
+  "overrideReferences": false,
+  "precompiledReferences": [],
+  "autoReferenced": true,
+  "defineConstraints": [],
+  "versionDefines": [],
+  "noEngineReferences": false
+}

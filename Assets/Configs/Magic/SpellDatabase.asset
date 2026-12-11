@@ -1,0 +1,35 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 27ade14d3ac239347b612d9e628dc362, type: 3}
+  m_Name: SpellDatabase
+  m_EditorClassIdentifier: MageArena.Runtime::MageArena.Magic.SpellDatabase
+  matrixConfig: {fileID: 11400000, guid: 1fabbf1bb953ef649bf60c309ffc0c73, type: 2}
+  spells:
+  - {fileID: 11400000, guid: 564fba0c4b60c9b4fb8e0463f963107a, type: 2}
+  - {fileID: 11400000, guid: 883b5a1c3d16a634cac4d1e9e07c6be0, type: 2}
+  - {fileID: 11400000, guid: baec5e40288919644912dec422ce25aa, type: 2}
+  - {fileID: 11400000, guid: 24839c6d20029d64f8bf4253d6c65fdf, type: 2}
+  - {fileID: 11400000, guid: 5ef7c23e2c4ea3d4c94f298eb7564e37, type: 2}
+  - {fileID: 11400000, guid: a29b6272d1eaabd49952bef79c87e9ae, type: 2}
+  - {fileID: 11400000, guid: ed94562a4a7a46340b0a18abc3352bf0, type: 2}
+  - {fileID: 11400000, guid: 78159d441d66f9541a79f1a0514213b4, type: 2}
+  - {fileID: 11400000, guid: 462e580cb8d399043adc1041f6f03651, type: 2}
+  - {fileID: 11400000, guid: 60e12405f331e5e4aa1d7def860bf666, type: 2}
+  - {fileID: 11400000, guid: 22e2135cc3c453a4ca30b38d92671268, type: 2}
+  - {fileID: 11400000, guid: 075717fc866ea674788841f2fcc8dfb7, type: 2}
+  - {fileID: 11400000, guid: 60972440ae62f184eb49321a4f78585b, type: 2}
+  - {fileID: 11400000, guid: 0c5fbec8095c1474385a4b7d63718a27, type: 2}
+  - {fileID: 11400000, guid: 7f80de9c8d6aae3419b3c029d79c5b21, type: 2}
+  - {fileID: 11400000, guid: 825ea34f137c05f4084e73eda8b4f745, type: 2}
+  - {fileID: 11400000, guid: 6af836cb758ff5c419c7a5e0b4161248, type: 2}
+  - {fileID: 11400000, guid: 2449082352df0504c9c772ab0f710125, type: 2}
+  - {fileID: 11400000, guid: d5dc82f4fa22e184abcc9b4283f9622e, type: 2}

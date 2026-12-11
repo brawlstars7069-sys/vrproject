@@ -1,0 +1,51 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: b2ba9ddfe058ab04cbd99ef4290b8573, type: 3}
+  m_Name: ElementMatrixConfig
+  m_EditorClassIdentifier: MageArena.Runtime::MageArena.Magic.ElementMatrixConfig
+  playerMaxHp: 100
+  selfDamageMinHpFloor: 1
+  selfHazardDamageMultiplier: 0.5
+  meleeDamage: 20
+  meleeRange: 2.4
+  meleeCooldown: 0.45
+  wetDefaultDuration: 4
+  wetEnhancedDuration: 6
+  wetSlowPercent: 0.1
+  wetLightningDamageMultiplier: 1.5
+  burningDefaultDps: 6
+  burningDefaultDuration: 3
+  burningEnhancedDps: 10
+  burningEnhancedDuration: 4
+  burningExtendDuration: 3
+  electrifiedDefaultDuration: 2
+  electrifiedSlowPercent: 0.1
+  electrifiedAimKickDegrees: 2.5
+  scaldDefaultDps: 8
+  scaldDefaultDuration: 3
+  scaldExtinguishableByWater: 0
+  hazardSlowPercent: 0.3
+  waterBaseDamage: 12
+  waterVsElectrifiedBonus: 15
+  stormBaseDamage: 15
+  stormVsCleanDamage: 8
+  stormVsWetOrBurningDamage: 20
+  stormVsElectrifiedDamage: 10
+  flameBaseDamage: 18
+  flameVsWetSteamBonus: 10
+  flameVsBurningFlashBonus: 5
+  waterColor: {r: 0.22, g: 0.68, b: 1, a: 1}
+  stormColor: {r: 0.68, g: 0.45, b: 1, a: 1}
+  flameColor: {r: 1, g: 0.42, b: 0.14, a: 1}
+  steamColor: {r: 0.86, g: 0.92, b: 0.96, a: 1}
+  healColor: {r: 0.3, g: 0.95, b: 0.48, a: 1}
+  meleeColor: {r: 0.95, g: 0.92, b: 0.8, a: 1}

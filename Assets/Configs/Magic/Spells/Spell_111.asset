@@ -1,0 +1,87 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: deff5816f3b2ca04f84a4a6a72c0152c, type: 3}
+  m_Name: Spell_111
+  m_EditorClassIdentifier: MageArena.Runtime::MageArena.Magic.SpellDefinition
+  comboCode: 111
+  displayName: "\u0426\u0443\u043D\u0430\u043C\u0438"
+  lmbDescription: "\u0428\u0438\u0440\u043E\u043A\u0430\u044F \u0432\u043E\u043B\u043D\u0430 (R=6\u043C): 35 \u0443\u0440\u043E\u043D\u0430, \u0442\u0443\u0448\u0438\u0442 \u0412\u0421\u0415\u0425 \u0433\u043E\u0440\u044F\u0449\u0438\u0445, \u041D\u0415 \u043D\u0430\u043A\u043B\u0430\u0434\u044B\u0432\u0430\u0435\u0442 \u041C\u043E\u043A\u0440\u044B\u0439."
+  rmbDescription: "\u0411\u043E\u043B\u044C\u0448\u0430\u044F \u0444\u0438\u0437\u0438\u0447\u0435\u0441\u043A\u0430\u044F \u0432\u043E\u0434\u044F\u043D\u0430\u044F \u043F\u043B\u0430\u0442\u0444\u043E\u0440\u043C\u0430 \u043F\u043E\u0434 \u043D\u043E\u0433\u0430\u043C\u0438 (7\u0441) + \u0442\u0443\u0448\u0435\u043D\u0438\u0435 \u0432 R=4\u043C."
+  primaryColor: {r: 0.12, g: 0.55, b: 0.98, a: 1}
+  secondaryColor: {r: 1, g: 1, b: 1, a: 1}
+  lmbBehavior: 9
+  lmbIsChanneled: 0
+  lmbBaseDamage: 35
+  lmbMinFalloffDamage: 2
+  lmbBonusVsWet: 0
+  lmbBonusVsBurning: 0
+  lmbBonusVsElectrified: 0
+  lmbDamageVsWetOrBurningOverride: 0
+  lmbDamageVsCleanOverride: 0
+  lmbDamageVsElectrifiedOverride: 0
+  lmbTrinityWaterDamage: 15
+  lmbTrinityStormDamage: 20
+  lmbTrinityFlameDamage: 10
+  lmbProjectileSpeed: 16
+  lmbRange: 35
+  lmbRadius: 6
+  lmbDuration: 1.6
+  lmbTickInterval: 0.25
+  lmbProjectileCount: 1
+  lmbChainTargets: 0
+  lmbChainRadius: 7
+  lmbPullForce: 0
+  lmbUpwardLaunch: 0
+  lmbStunDuration: 0
+  lmbSlowPercent: 0
+  lmbSlowDuration: 0
+  lmbBurnDps: 0
+  lmbBurnDuration: 0
+  lmbBurnExtendMax: 0
+  lmbBurnTier: 1
+  lmbScaldDps: 0
+  lmbScaldDuration: 0
+  lmbWetDuration: 4
+  lmbExtinguishEnhancedBurn: 1
+  lmbNoWetOnHit: 1
+  lmbHazardDps: 0
+  lmbHazardDuration: 0
+  lmbHazardRadius: 2.5
+  rmbBehavior: 6
+  rmbSelfDamage: 0
+  rmbSelfDamageIfStatus: 0
+  rmbSelfDamageIfElectrified: 0
+  rmbSelfHeal: 0
+  rmbWetDuration: 4
+  rmbFireBlockCharges: 0
+  rmbBurnDps: 0
+  rmbBurnDuration: 0
+  rmbBurnTier: 1
+  rmbMobilityDistance: 6
+  rmbMobilityDuration: 0.16
+  rmbLaunchVelocity: 12
+  rmbTornadoLiftHeight: 4.5
+  rmbDuration: 7
+  rmbRadius: 4
+  rmbApplyWetAfterExtinguish: 0
+  rmbStunRadius: 4
+  rmbStunDuration: 0.5
+  rmbStatusImmunityDuration: 0
+  rmbSelfHazardDamageMultiplier: 1
+  rmbHazardDps: 0
+  rmbHazardDuration: 0
+  rmbHazardRadius: 2.5
+  rmbCleanseAllDebuffs: 0
+  rmbCleanseBurning: 1
+  rmbExtinguishEnhancedBurn: 1
+  rmbCleanseWet: 0
+  rmbCleanseSlows: 0
