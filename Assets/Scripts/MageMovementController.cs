@@ -113,7 +113,19 @@ namespace MageArena.Movement
         public bool IsStunned => _stunTimer > 0f || _tornadoLiftTimer > 0f;
         public bool IsInSelfTornado => _tornadoLiftTimer > 0f;
         public bool IsCursorLocked => _cursorLocked;
+        public bool AllowEscapeCursorToggle { get; set; } = true;
+        public float MouseSensitivity => mouseSensitivity;
         public Camera PlayerCamera => playerCamera;
+
+        public void SetMouseSensitivity(float value)
+        {
+            mouseSensitivity = Mathf.Clamp(value, 0.02f, 1.0f);
+        }
+
+        public void SetCursorLocked(bool locked)
+        {
+            LockCursor(locked);
+        }
         public bool CanMantle { get; private set; }
         public float ExternalSpeedMultiplier { get; set; } = 1f;
         public float SlideCooldownNormalized => slideCooldown <= 0f ? 1f : Mathf.Clamp01(1f - (_slideCooldownTimer / slideCooldown));
@@ -206,7 +218,19 @@ namespace MageArena.Movement
             }
 
             _yaw = transform.eulerAngles.y;
+            ApplySavedSettings();
+            MageArena.UI.GameSettings.OnSettingsChanged += ApplySavedSettings;
             LockCursor(true);
+        }
+
+        private void OnDestroy()
+        {
+            MageArena.UI.GameSettings.OnSettingsChanged -= ApplySavedSettings;
+        }
+
+        private void ApplySavedSettings()
+        {
+            mouseSensitivity = MageArena.UI.GameSettings.MouseSensitivity;
         }
 
         private void Update()
@@ -328,6 +352,7 @@ namespace MageArena.Movement
 
         private void HandleCursorToggle()
         {
+            if (!AllowEscapeCursorToggle) return;
             var kb = Keyboard.current;
             if (kb != null && kb.escapeKey.wasPressedThisFrame)
             {

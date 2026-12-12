@@ -1,0 +1,213 @@
+using UnityEngine;
+using UnityEngine.InputSystem;
+using UnityEngine.SceneManagement;
+using UnityEngine.UI;
+
+namespace MageArena.UI
+{
+    public class MainMenuController : MonoBehaviour
+    {
+        [Header("Scene Navigation")]
+        [SerializeField] private string gameSceneName = "NordicArenaScene";
+
+        [Header("Camera Subtle Breathing Sway")]
+        [SerializeField] private Camera menuCamera;
+        [SerializeField] private float swayAmountX = 0.08f;
+        [SerializeField] private float swayAmountY = 0.04f;
+        [SerializeField] private float swaySpeed = 0.35f;
+
+        private Canvas _canvas;
+        private RectTransform _mainPanel;
+        private RectTransform _settingsPanel;
+        private Slider _volumeSlider;
+        private Text _volumeText;
+        private Slider _sensSlider;
+        private Text _sensText;
+
+        private Vector3 _camBasePos;
+        private Quaternion _camBaseRot;
+
+        public bool IsSettingsOpen => _settingsPanel != null && _settingsPanel.gameObject.activeSelf;
+
+        private void Awake()
+        {
+            Time.timeScale = 1f;
+            Cursor.lockState = CursorLockMode.None;
+            Cursor.visible = true;
+
+            if (menuCamera == null) menuCamera = Camera.main;
+            if (menuCamera != null)
+            {
+                _camBasePos = menuCamera.transform.position;
+                _camBaseRot = menuCamera.transform.rotation;
+            }
+
+            MenuUiFactory.EnsureEventSystem();
+            BuildUI();
+            SyncSettingsUI();
+            GameSettings.OnSettingsChanged += SyncSettingsUI;
+        }
+
+        private void OnDestroy()
+        {
+            GameSettings.OnSettingsChanged -= SyncSettingsUI;
+        }
+
+        private void Update()
+        {
+            // Subtle cinematic camera breathing
+            if (menuCamera != null)
+            {
+                float t = Time.time * swaySpeed;
+                Vector3 offset = new Vector3(
+                    Mathf.Sin(t) * swayAmountX,
+                    Mathf.Sin(t * 0.7f + 0.8f) * swayAmountY,
+                    0f);
+                menuCamera.transform.position = _camBasePos + offset;
+                menuCamera.transform.rotation = _camBaseRot;
+            }
+
+            var kb = Keyboard.current;
+            if (kb != null && kb.escapeKey.wasPressedThisFrame && IsSettingsOpen)
+            {
+                ShowSettings(false);
+            }
+        }
+
+        public void ShowSettings(bool open)
+        {
+            if (_mainPanel != null) _mainPanel.gameObject.SetActive(!open);
+            if (_settingsPanel != null) _settingsPanel.gameObject.SetActive(open);
+            if (open) SyncSettingsUI();
+        }
+
+        public void OnPlayClicked()
+        {
+            Time.timeScale = 1f;
+            SceneManager.LoadScene(gameSceneName);
+        }
+
+        public void OnQuitClicked()
+        {
+#if UNITY_EDITOR
+            UnityEditor.EditorApplication.isPlaying = false;
+#else
+            Application.Quit();
+#endif
+        }
+
+        private void BuildUI()
+        {
+            _canvas = MenuUiFactory.CreateOverlayCanvas("MainMenuCanvas", 10);
+
+            // Smooth horizontal gradient scrim on the left so buttons pop without any hard vertical seam
+            var scrimGo = new GameObject("LeftScrim", typeof(RectTransform), typeof(Image));
+            scrimGo.transform.SetParent(_canvas.transform, false);
+            var scrimRt = scrimGo.GetComponent<RectTransform>();
+            scrimRt.anchorMin = new Vector2(0f, 0f);
+            scrimRt.anchorMax = new Vector2(0.55f, 1f);
+            scrimRt.offsetMin = Vector2.zero;
+            scrimRt.offsetMax = Vector2.zero;
+            var scrimImg = scrimGo.GetComponent<Image>();
+            scrimImg.sprite = CreateHorizontalScrimSprite();
+            scrimImg.color = Color.white;
+            scrimImg.raycastTarget = false;
+
+            // --- Left-center main menu panel ---
+            _mainPanel = new GameObject("MainMenuPanel", typeof(RectTransform), typeof(VerticalLayoutGroup)).GetComponent<RectTransform>();
+            _mainPanel.SetParent(_canvas.transform, false);
+            _mainPanel.anchorMin = new Vector2(0f, 0.5f);
+            _mainPanel.anchorMax = new Vector2(0f, 0.5f);
+            _mainPanel.pivot = new Vector2(0f, 0.5f);
+            _mainPanel.anchoredPosition = new Vector2(115f, 0f);
+            _mainPanel.sizeDelta = new Vector2(390f, 520f);
+
+            var vlg = _mainPanel.GetComponent<VerticalLayoutGroup>();
+            vlg.spacing = 16f;
+            vlg.childAlignment = TextAnchor.MiddleLeft;
+            vlg.childControlWidth = true;
+            vlg.childControlHeight = false;
+            vlg.childForceExpandWidth = true;
+            vlg.childForceExpandHeight = false;
+
+            // Game Title
+            var title = MenuUiFactory.CreateText(_mainPanel, "GameTitle", "ARCANE ARENA", 54, MenuUiFactory.TextPrimary, TextAnchor.MiddleLeft, FontStyle.Bold);
+            title.rectTransform.sizeDelta = new Vector2(0f, 66f);
+            var titleShadow = title.gameObject.AddComponent<Shadow>();
+            titleShadow.effectColor = new Color(0f, 0f, 0f, 0.72f);
+            titleShadow.effectDistance = new Vector2(2f, -3f);
+
+            var subtitle = MenuUiFactory.CreateText(_mainPanel, "Subtitle", "МАГИЧЕСКАЯ АРЕНА", 19, MenuUiFactory.AccentGold, TextAnchor.MiddleLeft, FontStyle.Bold);
+            subtitle.rectTransform.sizeDelta = new Vector2(0f, 28f);
+
+            MenuUiFactory.CreateDivider(_mainPanel, "TitleDivider", new Color(MenuUiFactory.AccentGold.r, MenuUiFactory.AccentGold.g, MenuUiFactory.AccentGold.b, 0.50f), 2f);
+
+            var gap = new GameObject("Gap", typeof(RectTransform));
+            gap.transform.SetParent(_mainPanel, false);
+            gap.GetComponent<RectTransform>().sizeDelta = new Vector2(0f, 16f);
+
+            // Buttons (exact order requested by user)
+            var playBtn = MenuUiFactory.CreateMenuButton(_mainPanel, "PlayButton", "Играть", interactable: true, primaryAccent: true);
+            playBtn.onClick.AddListener(OnPlayClicked);
+
+            MenuUiFactory.CreateMenuButton(_mainPanel, "ServerButton", "Выбор сервера", interactable: false, primaryAccent: false, badge: "скоро");
+
+            var settingsBtn = MenuUiFactory.CreateMenuButton(_mainPanel, "SettingsButton", "Настройки", interactable: true, primaryAccent: false);
+            settingsBtn.onClick.AddListener(() => ShowSettings(true));
+
+            var quitBtn = MenuUiFactory.CreateMenuButton(_mainPanel, "QuitButton", "Выход", interactable: true, primaryAccent: false);
+            quitBtn.onClick.AddListener(OnQuitClicked);
+
+            // --- Left-center settings card ---
+            _settingsPanel = MenuUiFactory.CreateSettingsCard(
+                _canvas.transform,
+                out _volumeSlider, out _volumeText,
+                out _sensSlider, out _sensText,
+                out Button resetBtn, out Button closeBtn);
+
+            _settingsPanel.anchorMin = new Vector2(0f, 0.5f);
+            _settingsPanel.anchorMax = new Vector2(0f, 0.5f);
+            _settingsPanel.pivot = new Vector2(0f, 0.5f);
+            _settingsPanel.anchoredPosition = new Vector2(115f, 0f);
+
+            _volumeSlider.onValueChanged.AddListener(v => GameSettings.Volume = v);
+            _sensSlider.onValueChanged.AddListener(v => GameSettings.MouseSensitivity = v);
+            resetBtn.onClick.AddListener(GameSettings.ResetToDefaults);
+            closeBtn.onClick.AddListener(() => ShowSettings(false));
+
+            _settingsPanel.gameObject.SetActive(false);
+
+            // Subtle version tag bottom-left
+            var version = MenuUiFactory.CreateText(_canvas.transform, "VersionTag", "ALPHA v0.3", 15, new Color(0.58f, 0.65f, 0.76f, 0.52f), TextAnchor.LowerLeft);
+            version.rectTransform.anchorMin = new Vector2(0f, 0f);
+            version.rectTransform.anchorMax = new Vector2(0f, 0f);
+            version.rectTransform.pivot = new Vector2(0f, 0f);
+            version.rectTransform.anchoredPosition = new Vector2(36f, 24f);
+            version.rectTransform.sizeDelta = new Vector2(220f, 30f);
+        }
+
+        private static Sprite CreateHorizontalScrimSprite()
+        {
+            const int w = 128;
+            var tex = new Texture2D(w, 1, TextureFormat.RGBA32, false);
+            tex.wrapMode = TextureWrapMode.Clamp;
+            for (int x = 0; x < w; x++)
+            {
+                float t = x / (float)(w - 1);
+                // Smooth ease-out curve from rich dark indigo-black on the left to fully transparent
+                float a = Mathf.Pow(1f - t, 1.85f) * 0.68f;
+                tex.SetPixel(x, 0, new Color(0.015f, 0.024f, 0.052f, a));
+            }
+            tex.Apply();
+            return Sprite.Create(tex, new Rect(0, 0, w, 1), new Vector2(0.5f, 0.5f));
+        }
+
+        private void SyncSettingsUI()
+        {
+            if (_volumeSlider != null) _volumeSlider.SetValueWithoutNotify(GameSettings.Volume);
+            if (_volumeText != null) _volumeText.text = $"{Mathf.RoundToInt(GameSettings.Volume * 100f)}%";
+            if (_sensSlider != null) _sensSlider.SetValueWithoutNotify(GameSettings.MouseSensitivity);
+            if (_sensText != null) _sensText.text = $"{GameSettings.MouseSensitivity:F2}";
+        }
+    }
+}

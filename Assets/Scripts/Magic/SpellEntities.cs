@@ -42,11 +42,33 @@ namespace MageArena.Magic
         }
 
         private static readonly Dictionary<MaterialKey, Material> MaterialCache = new Dictionary<MaterialKey, Material>();
+        private static Material _particleBaseMat;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
         private static void ResetStatics()
         {
             MaterialCache.Clear();
+            _particleBaseMat = null;
+        }
+
+        public static void SetParticleMaterial(Material mat)
+        {
+            if (mat != null) _particleBaseMat = mat;
+        }
+
+        public static Material GetParticleMaterial(ElementMatrixConfig cfg = null)
+        {
+            if (_particleBaseMat != null) return _particleBaseMat;
+            if (cfg != null && cfg.softParticleMaterial != null)
+            {
+                _particleBaseMat = cfg.softParticleMaterial;
+                return _particleBaseMat;
+            }
+
+            Shader s = Shader.Find("Universal Render Pipeline/Particles/Unlit");
+            if (s == null) s = Shader.Find("Sprites/Default");
+            _particleBaseMat = new Material(s);
+            return _particleBaseMat;
         }
 
         public static void DisableAndDestroyCollider(GameObject go)
@@ -77,7 +99,7 @@ namespace MageArena.Magic
             if (emissive && mat.HasProperty("_EmissionColor"))
             {
                 mat.EnableKeyword("_EMISSION");
-                mat.SetColor("_EmissionColor", color * 1.6f);
+                mat.SetColor("_EmissionColor", color * 2.0f);
             }
             if (mat.HasProperty("_Smoothness"))
             {
@@ -87,32 +109,119 @@ namespace MageArena.Magic
             return mat;
         }
 
-        public static void SpawnBurst(Vector3 pos, Color color, float radius = 0.6f, float lifetime = 0.25f)
+        public static void SpawnPrefabOrBurst(GameObject prefab, Vector3 pos, Color color, float radius = 0.6f, float lifetime = 0.45f, ElementMatrixConfig cfg = null)
         {
-            var go = GameObject.CreatePrimitive(PrimitiveType.Sphere);
-            go.name = "SpellVFX_Burst";
-            DisableAndDestroyCollider(go);
-            go.transform.position = pos;
-            go.transform.localScale = Vector3.one * (radius * 0.4f);
-            var r = go.GetComponent<Renderer>();
-            if (r != null) r.sharedMaterial = GetColorMaterial(color, true);
+            if (prefab != null)
+            {
+                var inst = UnityEngine.Object.Instantiate(prefab, pos, Quaternion.identity);
+                UnityEngine.Object.Destroy(inst, Mathf.Max(0.5f, lifetime + 1.5f));
+                return;
+            }
+            SpawnBurst(pos, color, radius, lifetime, cfg);
+        }
 
-            var fx = go.AddComponent<ExpandingBurstVfx>();
-            fx.Init(radius * 2f, lifetime);
+        public static void SpawnBurst(Vector3 pos, Color color, float radius = 0.6f, float lifetime = 0.38f, ElementMatrixConfig cfg = null)
+        {
+            var root = new GameObject("SpellVFX_Burst");
+            root.transform.position = pos;
+
+            // Core glowing flash sphere (short life)
+            var core = GameObject.CreatePrimitive(PrimitiveType.Sphere);
+            DisableAndDestroyCollider(core);
+            core.transform.SetParent(root.transform, false);
+            core.transform.localScale = Vector3.one * (radius * 0.45f);
+            var r = core.GetComponent<Renderer>();
+            if (r != null) r.sharedMaterial = GetColorMaterial(Color.Lerp(color, Color.white, 0.35f), true);
+            core.AddComponent<ExpandingBurstVfx>().Init(radius * 1.45f, Mathf.Min(0.22f, lifetime));
+
+            // Stylized particle burst
+            var ps = root.AddComponent<ParticleSystem>();
+            ps.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
+            var main = ps.main;
+            main.playOnAwake = false;
+            main.duration = lifetime;
+            main.loop = false;
+            main.startLifetime = new ParticleSystem.MinMaxCurve(lifetime * 0.45f, lifetime * 1.15f);
+            main.startSpeed = new ParticleSystem.MinMaxCurve(radius * 2.5f, radius * 7.5f);
+            main.startSize = new ParticleSystem.MinMaxCurve(Mathf.Max(0.12f, radius * 0.18f), Mathf.Max(0.26f, radius * 0.42f));
+            main.startColor = new ParticleSystem.MinMaxGradient(Color.Lerp(color, Color.white, 0.4f), color);
+            main.simulationSpace = ParticleSystemSimulationSpace.World;
+            main.gravityModifier = 0.15f;
+
+            var emission = ps.emission;
+            emission.rateOverTime = 0f;
+            emission.SetBursts(new[] { new ParticleSystem.Burst(0f, (short)Mathf.Clamp(Mathf.RoundToInt(14 + radius * 10), 12, 42)) });
+
+            var shape = ps.shape;
+            shape.shapeType = ParticleSystemShapeType.Sphere;
+            shape.radius = Mathf.Max(0.08f, radius * 0.2f);
+
+            var sizeOverLife = ps.sizeOverLifetime;
+            sizeOverLife.enabled = true;
+            sizeOverLife.size = new ParticleSystem.MinMaxCurve(1f, AnimationCurve.EaseInOut(0f, 1f, 1f, 0f));
+
+            var colorOverLife = ps.colorOverLifetime;
+            colorOverLife.enabled = true;
+            var grad = new Gradient();
+            grad.SetKeys(
+                new[] { new GradientColorKey(Color.white, 0f), new GradientColorKey(color, 0.35f), new GradientColorKey(color * 0.6f, 1f) },
+                new[] { new GradientAlphaKey(1f, 0f), new GradientAlphaKey(0.85f, 0.4f), new GradientAlphaKey(0f, 1f) });
+            colorOverLife.color = grad;
+
+            var psr = root.GetComponent<ParticleSystemRenderer>();
+            if (psr != null) psr.sharedMaterial = GetParticleMaterial(cfg);
+
+            ps.Play();
+
+            // Brief dynamic point light flash
+            var light = root.AddComponent<Light>();
+            light.type = LightType.Point;
+            light.color = color;
+            light.intensity = Mathf.Clamp(3f + radius * 2f, 3f, 9f);
+            light.range = Mathf.Clamp(radius * 4.5f, 3.5f, 12f);
+            root.AddComponent<LightFadeOut>().Init(Mathf.Min(0.28f, lifetime));
+
+            UnityEngine.Object.Destroy(root, lifetime + 0.55f);
+        }
+
+        public static void SpawnTrailParticles(GameObject host, Color color, float size = 0.28f, float rate = 45f, ElementMatrixConfig cfg = null)
+        {
+            var ps = host.AddComponent<ParticleSystem>();
+            var main = ps.main;
+            main.loop = true;
+            main.startLifetime = new ParticleSystem.MinMaxCurve(0.18f, 0.38f);
+            main.startSpeed = new ParticleSystem.MinMaxCurve(0.2f, 1.2f);
+            main.startSize = new ParticleSystem.MinMaxCurve(size * 0.5f, size);
+            main.startColor = new ParticleSystem.MinMaxGradient(Color.Lerp(color, Color.white, 0.3f), color);
+            main.simulationSpace = ParticleSystemSimulationSpace.World;
+
+            var emission = ps.emission;
+            emission.rateOverTime = rate;
+
+            var shape = ps.shape;
+            shape.shapeType = ParticleSystemShapeType.Sphere;
+            shape.radius = size * 0.4f;
+
+            var sizeOverLife = ps.sizeOverLifetime;
+            sizeOverLife.enabled = true;
+            sizeOverLife.size = new ParticleSystem.MinMaxCurve(1f, AnimationCurve.Linear(0f, 1f, 1f, 0f));
+
+            var psr = host.GetComponent<ParticleSystemRenderer>();
+            if (psr != null) psr.sharedMaterial = GetParticleMaterial(cfg);
         }
 
         public static void SpawnLightningArc(Vector3 start, Vector3 end, Color color, float width = 0.12f, float lifetime = 0.18f)
         {
             var go = new GameObject("SpellVFX_Lightning");
             var lr = go.AddComponent<LineRenderer>();
-            int segments = 8;
+            int segments = 10;
             lr.positionCount = segments + 1;
             lr.startWidth = width;
-            lr.endWidth = width * 0.45f;
+            lr.endWidth = width * 0.4f;
             lr.useWorldSpace = true;
-            lr.sharedMaterial = GetColorMaterial(color, true);
-            lr.startColor = color;
-            lr.endColor = Color.white;
+            lr.sharedMaterial = GetColorMaterial(Color.Lerp(color, Color.white, 0.45f), true);
+            lr.startColor = Color.white;
+            lr.endColor = color;
 
             for (int i = 0; i <= segments; i++)
             {
@@ -120,24 +229,65 @@ namespace MageArena.Magic
                 Vector3 p = Vector3.Lerp(start, end, t);
                 if (i > 0 && i < segments)
                 {
-                    p += UnityEngine.Random.insideUnitSphere * 0.28f;
+                    p += UnityEngine.Random.insideUnitSphere * (0.2f + width * 1.4f);
                 }
                 lr.SetPosition(i, p);
+            }
+
+            // Secondary thinner jagged branch for richer stylized look
+            var branch = new GameObject("SpellVFX_LightningBranch");
+            branch.transform.SetParent(go.transform, false);
+            var blr = branch.AddComponent<LineRenderer>();
+            blr.positionCount = 6;
+            blr.startWidth = width * 0.45f;
+            blr.endWidth = width * 0.15f;
+            blr.useWorldSpace = true;
+            blr.sharedMaterial = lr.sharedMaterial;
+            blr.startColor = color;
+            blr.endColor = Color.white;
+            for (int i = 0; i <= 5; i++)
+            {
+                float t = i / 5f;
+                Vector3 p = Vector3.Lerp(start, end, t) + UnityEngine.Random.insideUnitSphere * (0.35f + width * 1.6f);
+                if (i == 0) p = start;
+                if (i == 5) p = end;
+                blr.SetPosition(i, p);
             }
 
             UnityEngine.Object.Destroy(go, lifetime);
         }
 
-        public static void SpawnRing(Vector3 center, float radius, Color color, float lifetime = 0.4f)
+        public static void SpawnRing(Vector3 center, float radius, Color color, float lifetime = 0.4f, ElementMatrixConfig cfg = null)
         {
-            var go = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
-            go.name = "SpellVFX_Ring";
-            DisableAndDestroyCollider(go);
-            go.transform.position = center + Vector3.up * 0.08f;
-            go.transform.localScale = new Vector3(radius * 2f, 0.06f, radius * 2f);
-            var r = go.GetComponent<Renderer>();
+            var go = new GameObject("SpellVFX_Ring");
+            go.transform.position = center + Vector3.up * 0.12f;
+
+            var disc = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
+            DisableAndDestroyCollider(disc);
+            disc.transform.SetParent(go.transform, false);
+            disc.transform.localScale = new Vector3(radius * 2f, 0.05f, radius * 2f);
+            var r = disc.GetComponent<Renderer>();
             if (r != null) r.sharedMaterial = GetColorMaterial(color, true);
-            UnityEngine.Object.Destroy(go, lifetime);
+
+            var ps = go.AddComponent<ParticleSystem>();
+            var main = ps.main;
+            main.loop = false;
+            main.startLifetime = new ParticleSystem.MinMaxCurve(lifetime * 0.5f, lifetime * 1.1f);
+            main.startSpeed = new ParticleSystem.MinMaxCurve(2.0f, 5.5f);
+            main.startSize = new ParticleSystem.MinMaxCurve(0.25f, 0.55f);
+            main.startColor = new ParticleSystem.MinMaxGradient(Color.white, color);
+            main.simulationSpace = ParticleSystemSimulationSpace.World;
+            var emission = ps.emission;
+            emission.rateOverTime = 0f;
+            emission.SetBursts(new[] { new ParticleSystem.Burst(0f, 28) });
+            var shape = ps.shape;
+            shape.shapeType = ParticleSystemShapeType.Circle;
+            shape.radius = radius * 0.9f;
+            shape.rotation = new Vector3(-90f, 0f, 0f);
+            var psr = go.GetComponent<ParticleSystemRenderer>();
+            if (psr != null) psr.sharedMaterial = GetParticleMaterial(cfg);
+
+            UnityEngine.Object.Destroy(go, lifetime + 0.5f);
         }
     }
 
@@ -167,6 +317,28 @@ namespace MageArena.Magic
         }
     }
 
+    public class LightFadeOut : MonoBehaviour
+    {
+        private Light _light;
+        private float _startIntensity;
+        private float _duration;
+        private float _elapsed;
+
+        public void Init(float duration)
+        {
+            _light = GetComponent<Light>();
+            _startIntensity = _light != null ? _light.intensity : 0f;
+            _duration = Mathf.Max(0.05f, duration);
+        }
+
+        private void Update()
+        {
+            if (_light == null) return;
+            _elapsed += Time.deltaTime;
+            _light.intensity = Mathf.Lerp(_startIntensity, 0f, Mathf.Clamp01(_elapsed / _duration));
+        }
+    }
+
     public class SpellProjectile : MonoBehaviour
     {
         private Vector3 _velocity;
@@ -178,6 +350,10 @@ namespace MageArena.Magic
         private Color _color;
         private Action<Vector3, CombatTarget> _onHit;
         private bool _hitTriggered;
+        private GameObject _hitVfxPrefab;
+        private AudioClip _hitSfx;
+        private float _sfxVolume = 0.75f;
+        private ElementMatrixConfig _cfg;
 
         public static SpellProjectile Spawn(
             Vector3 origin,
@@ -188,15 +364,46 @@ namespace MageArena.Magic
             float maxLifetime,
             Color color,
             CombatTarget owner,
-            Action<Vector3, CombatTarget> onHit)
+            Action<Vector3, CombatTarget> onHit,
+            GameObject projectilePrefab = null,
+            GameObject hitVfxPrefab = null,
+            AudioClip hitSfx = null,
+            float sfxVolume = 0.75f,
+            ElementMatrixConfig cfg = null)
         {
-            var go = GameObject.CreatePrimitive(PrimitiveType.Sphere);
+            GameObject go;
+            if (projectilePrefab != null)
+            {
+                go = UnityEngine.Object.Instantiate(projectilePrefab, origin, Quaternion.LookRotation(velocity.sqrMagnitude > 0.01f ? velocity.normalized : Vector3.forward));
+            }
+            else
+            {
+                go = GameObject.CreatePrimitive(PrimitiveType.Sphere);
+                SpellVfxHelper.DisableAndDestroyCollider(go);
+                go.transform.position = origin;
+                go.transform.localScale = Vector3.one * visualScale;
+                var r = go.GetComponent<Renderer>();
+                if (r != null) r.sharedMaterial = SpellVfxHelper.GetColorMaterial(color, true);
+
+                // Glowing trail ribbon + particle trail + dynamic light
+                var trail = go.AddComponent<TrailRenderer>();
+                trail.time = 0.22f;
+                trail.startWidth = visualScale * 0.85f;
+                trail.endWidth = 0.02f;
+                trail.material = SpellVfxHelper.GetColorMaterial(Color.Lerp(color, Color.white, 0.3f), true);
+
+                var light = go.AddComponent<Light>();
+                light.type = LightType.Point;
+                light.color = color;
+                light.intensity = 2.6f;
+                light.range = 5.5f;
+
+                var ptHost = new GameObject("TrailParticles");
+                ptHost.transform.SetParent(go.transform, false);
+                SpellVfxHelper.SpawnTrailParticles(ptHost, color, Mathf.Max(0.18f, visualScale * 0.75f), 42f, cfg);
+            }
+
             go.name = "SpellProjectile";
-            SpellVfxHelper.DisableAndDestroyCollider(go);
-            go.transform.position = origin;
-            go.transform.localScale = Vector3.one * visualScale;
-            var r = go.GetComponent<Renderer>();
-            if (r != null) r.sharedMaterial = SpellVfxHelper.GetColorMaterial(color, true);
 
             var proj = go.AddComponent<SpellProjectile>();
             proj._velocity = velocity;
@@ -206,6 +413,10 @@ namespace MageArena.Magic
             proj._color = color;
             proj._owner = owner;
             proj._onHit = onHit;
+            proj._hitVfxPrefab = hitVfxPrefab;
+            proj._hitSfx = hitSfx;
+            proj._sfxVolume = sfxVolume;
+            proj._cfg = cfg;
             return proj;
         }
 
@@ -249,7 +460,8 @@ namespace MageArena.Magic
         {
             if (_hitTriggered) return;
             _hitTriggered = true;
-            SpellVfxHelper.SpawnBurst(pos, _color, _radius * 2.2f, 0.22f);
+            SpellVfxHelper.SpawnPrefabOrBurst(_hitVfxPrefab, pos, _color, _radius * 2.4f, 0.35f, _cfg);
+            if (_hitSfx != null) SpellAudioPlayer.PlayAt(_hitSfx, pos, _sfxVolume);
             _onHit?.Invoke(pos, hitTarget);
             Destroy(gameObject);
         }
@@ -293,7 +505,9 @@ namespace MageArena.Magic
             float ownerDamageMult,
             CombatTarget owner,
             ElementMatrixConfig cfg,
-            float ownerGraceSeconds = 0f)
+            float ownerGraceSeconds = 0f,
+            AudioClip loopSfx = null,
+            float sfxVolume = 0.55f)
         {
             var go = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
             go.name = "SpellHazard_LavaPool";
@@ -303,6 +517,34 @@ namespace MageArena.Magic
             Color c = new Color(1f, 0.3f, 0.05f);
             var r = go.GetComponent<Renderer>();
             if (r != null) r.sharedMaterial = SpellVfxHelper.GetColorMaterial(c, true);
+
+            // Rising embers particle system
+            var emberGo = new GameObject("LavaEmbers");
+            emberGo.transform.SetParent(go.transform, false);
+            var ps = emberGo.AddComponent<ParticleSystem>();
+            var main = ps.main;
+            main.loop = true;
+            main.startLifetime = new ParticleSystem.MinMaxCurve(0.6f, 1.3f);
+            main.startSpeed = new ParticleSystem.MinMaxCurve(0.8f, 2.2f);
+            main.startSize = new ParticleSystem.MinMaxCurve(0.16f, 0.36f);
+            main.startColor = new ParticleSystem.MinMaxGradient(new Color(1f, 0.8f, 0.25f), new Color(1f, 0.25f, 0.02f));
+            main.simulationSpace = ParticleSystemSimulationSpace.World;
+            var emission = ps.emission;
+            emission.rateOverTime = 24f;
+            var shape = ps.shape;
+            shape.shapeType = ParticleSystemShapeType.Circle;
+            shape.radius = 0.45f; // normalized to scaled parent (radius*2)
+            shape.rotation = new Vector3(-90f, 0f, 0f);
+            var psr = emberGo.GetComponent<ParticleSystemRenderer>();
+            if (psr != null) psr.sharedMaterial = SpellVfxHelper.GetParticleMaterial(cfg);
+
+            var light = go.AddComponent<Light>();
+            light.type = LightType.Point;
+            light.color = new Color(1f, 0.42f, 0.08f);
+            light.intensity = 3.0f;
+            light.range = radius * 3f;
+
+            if (loopSfx != null) SpellAudioPlayer.AttachLoop(go, loopSfx, sfxVolume * 0.65f, radius * 8f);
 
             var h = go.AddComponent<SpellAreaHazard>();
             h._kind = HazardKind.LavaPool;
@@ -330,7 +572,9 @@ namespace MageArena.Magic
             bool affectOwner,
             float ownerTotalDamage,
             CombatTarget owner,
-            ElementMatrixConfig cfg)
+            ElementMatrixConfig cfg,
+            AudioClip loopSfx = null,
+            float sfxVolume = 0.65f)
         {
             var go = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
             go.name = "SpellHazard_Whirlpool";
@@ -340,6 +584,28 @@ namespace MageArena.Magic
             Color c = new Color(0.25f, 0.65f, 1f);
             var r = go.GetComponent<Renderer>();
             if (r != null) r.sharedMaterial = SpellVfxHelper.GetColorMaterial(c, true);
+
+            // Swirling water & electric spark particles
+            var ptGo = new GameObject("WhirlpoolParticles");
+            ptGo.transform.SetParent(go.transform, false);
+            var ps = ptGo.AddComponent<ParticleSystem>();
+            var main = ps.main;
+            main.loop = true;
+            main.startLifetime = new ParticleSystem.MinMaxCurve(0.4f, 0.8f);
+            main.startSpeed = new ParticleSystem.MinMaxCurve(1.0f, 3.0f);
+            main.startSize = new ParticleSystem.MinMaxCurve(0.2f, 0.42f);
+            main.startColor = new ParticleSystem.MinMaxGradient(new Color(0.4f, 0.85f, 1f), new Color(0.7f, 0.45f, 1f));
+            main.simulationSpace = ParticleSystemSimulationSpace.World;
+            var emission = ps.emission;
+            emission.rateOverTime = 38f;
+            var shape = ps.shape;
+            shape.shapeType = ParticleSystemShapeType.Circle;
+            shape.radius = 0.48f;
+            shape.rotation = new Vector3(-90f, 0f, 0f);
+            var psr = ptGo.GetComponent<ParticleSystemRenderer>();
+            if (psr != null) psr.sharedMaterial = SpellVfxHelper.GetParticleMaterial(cfg);
+
+            if (loopSfx != null) SpellAudioPlayer.AttachLoop(go, loopSfx, sfxVolume * 0.7f, radius * 8f);
 
             var h = go.AddComponent<SpellAreaHazard>();
             h._kind = HazardKind.ElectricWhirlpool;
@@ -380,6 +646,12 @@ namespace MageArena.Magic
             Color c = new Color(0.18f, 0.62f, 0.98f);
             var r = go.GetComponent<Renderer>();
             if (r != null) r.sharedMaterial = SpellVfxHelper.GetColorMaterial(c, true);
+
+            // Foam spray particles along the wave crest
+            var foamGo = new GameObject("TsunamiFoam");
+            foamGo.transform.SetParent(go.transform, false);
+            foamGo.transform.localPosition = new Vector3(0f, 0.45f, 0.25f);
+            SpellVfxHelper.SpawnTrailParticles(foamGo, new Color(0.82f, 0.94f, 1f), 0.55f, 55f, cfg);
 
             var h = go.AddComponent<SpellAreaHazard>();
             h._kind = HazardKind.TsunamiWave;
@@ -436,7 +708,6 @@ namespace MageArena.Magic
 
         private void CheckTsunamiHits()
         {
-            // Match physical wave box dimensions instead of sphere so it doesn't hit behind the caster
             Collider[] cols = Physics.OverlapBox(transform.position, new Vector3(_radius, 1.4f, 0.9f), transform.rotation, ~0, QueryTriggerInteraction.Ignore);
             foreach (var col in cols)
             {
@@ -484,7 +755,6 @@ namespace MageArena.Magic
 
                 if (_kind == HazardKind.LavaPool)
                 {
-                    // Ground check so high-jumping players don't get burned mid-air
                     if (Mathf.Abs(target.transform.position.y - transform.position.y) > 1.25f) continue;
 
                     float dmg = _dps * stepSeconds * (isOwner ? _ownerDamageMultiplier : 1f);
@@ -496,7 +766,6 @@ namespace MageArena.Magic
                 else if (_kind == HazardKind.ElectricWhirlpool)
                 {
                     float dmg = _dps * stepSeconds * (isOwner ? _ownerDamageMultiplier : 1f);
-                    // Only stun targets that were ALREADY Wet upon first contact (never stun Clean targets on Tick #2, and don't self-stun on 112 RMB)
                     if (_enteredTargets.Add(target) && !isOwner && target.Model.HasWet && _stunWetDuration > 0f)
                     {
                         target.ApplyStun(_stunWetDuration);
@@ -539,7 +808,9 @@ namespace MageArena.Magic
             float pullForce,
             float upwardLaunch,
             CombatTarget owner,
-            ElementMatrixConfig cfg)
+            ElementMatrixConfig cfg,
+            AudioClip loopSfx = null,
+            float sfxVolume = 0.7f)
         {
             var root = new GameObject("Spell_FireTornado");
             root.transform.position = origin;
@@ -558,6 +829,19 @@ namespace MageArena.Magic
                 Color c = Color.Lerp(new Color(1f, 0.45f, 0.1f), new Color(1f, 0.82f, 0.35f), i / (float)(rings - 1));
                 if (rend != null) rend.sharedMaterial = SpellVfxHelper.GetColorMaterial(c, true);
             }
+
+            var ptGo = new GameObject("TornadoSparks");
+            ptGo.transform.SetParent(root.transform, false);
+            ptGo.transform.localPosition = Vector3.up * 1.6f;
+            SpellVfxHelper.SpawnTrailParticles(ptGo, new Color(1f, 0.65f, 0.2f), 0.45f, 50f, cfg);
+
+            var light = root.AddComponent<Light>();
+            light.type = LightType.Point;
+            light.color = new Color(1f, 0.55f, 0.15f);
+            light.intensity = 4.0f;
+            light.range = radius * 4f;
+
+            if (loopSfx != null) SpellAudioPlayer.AttachLoop(root, loopSfx, sfxVolume * 0.75f, 30f);
 
             Vector3 flatForward = new Vector3(forward.x, 0f, forward.z);
             if (flatForward.sqrMagnitude < 0.001f) flatForward = Vector3.forward;
@@ -628,20 +912,24 @@ namespace MageArena.Magic
 
     public class SpellWaterPlatform : MonoBehaviour
     {
-        public static void Spawn(Vector3 position, float radius, float duration, Color color)
+        public static void Spawn(Vector3 position, float radius, float duration, Color color, ElementMatrixConfig cfg = null)
         {
             var go = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
             go.name = "Spell_WaterPlatform";
-            // Replace default CapsuleCollider (which turns into an 8m tall sphere when scaled flat!) with a flat convex MeshCollider
             SpellVfxHelper.DisableAndDestroyCollider(go);
             var meshCol = go.AddComponent<MeshCollider>();
             meshCol.convex = true;
 
-            go.layer = 0; // Default physical layer accessible to all players
+            go.layer = 0;
             go.transform.position = position - Vector3.up * 0.12f;
             go.transform.localScale = new Vector3(radius * 2f, 0.12f, radius * 2f);
             var r = go.GetComponent<Renderer>();
             if (r != null) r.sharedMaterial = SpellVfxHelper.GetColorMaterial(color, true);
+
+            var mist = new GameObject("PlatformMist");
+            mist.transform.SetParent(go.transform, false);
+            SpellVfxHelper.SpawnTrailParticles(mist, new Color(0.65f, 0.9f, 1f), 0.35f, 18f, cfg);
+
             UnityEngine.Object.Destroy(go, duration);
         }
     }

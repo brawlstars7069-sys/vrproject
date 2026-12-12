@@ -90,63 +90,15 @@ namespace MageArena.EditorTools
 
             importer.SaveAndReimport();
 
-            // 4. Rebuild Animator Controller with Kevin Iglesias clips
+            // 3b. Ensure Chest, Shoulders, Thumbs, and all 4 Fingers are explicitly mapped in Humanoid Avatar
+            EnsureExplicitHumanoidBones(importer);
+
+            // 4. Rebuild Full 2-Layer Animator Controller (Movement + Spellcasting)
+            MageAnimatorFullSetupMenu.SetupFullAnimations();
+            var controller = AssetDatabase.LoadAssetAtPath<AnimatorController>(AnimatorPath);
             var idleClip = LoadClip(AnimRoot + "/Idles/HumanM@Idle01.fbx");
             var walkClip = LoadClip(AnimRoot + "/Movement/Walk/HumanM@Walk01_Forward.fbx");
-            var runClip = LoadClip(AnimRoot + "/Movement/Run/HumanM@Run01_Forward.fbx");
             var sprintClip = LoadClip(AnimRoot + "/Movement/Sprint/HumanM@Sprint01_Forward.fbx");
-            var jumpClip = LoadClip(AnimRoot + "/Movement/Jump/HumanM@Jump01.fbx");
-            var fallClip = LoadClip(AnimRoot + "/Movement/Jump/HumanM@Fall01.fbx");
-
-            if (AssetDatabase.LoadAssetAtPath<AnimatorController>(AnimatorPath) != null)
-            {
-                AssetDatabase.DeleteAsset(AnimatorPath);
-            }
-
-            var controller = AnimatorController.CreateAnimatorControllerAtPath(AnimatorPath);
-            controller.AddParameter("Speed", AnimatorControllerParameterType.Float);
-            controller.AddParameter("IsGrounded", AnimatorControllerParameterType.Bool);
-            controller.AddParameter("IsSliding", AnimatorControllerParameterType.Bool);
-            controller.AddParameter("IsCrouching", AnimatorControllerParameterType.Bool);
-            controller.AddParameter("IsMantling", AnimatorControllerParameterType.Bool);
-
-            var sm = controller.layers[0].stateMachine;
-
-            // Locomotion BlendTree (Idle -> Walk -> Run -> Sprint)
-            var locoState = sm.AddState("Locomotion");
-            sm.defaultState = locoState;
-
-            var blendTree = new BlendTree
-            {
-                name = "LocomotionBlend",
-                blendType = BlendTreeType.Simple1D,
-                blendParameter = "Speed",
-                useAutomaticThresholds = false
-            };
-            AssetDatabase.AddObjectToAsset(blendTree, controller);
-
-            if (idleClip != null) blendTree.AddChild(idleClip, 0.0f);
-            if (walkClip != null) blendTree.AddChild(walkClip, 3.8f);
-            if (runClip != null) blendTree.AddChild(runClip, 6.5f);
-            if (sprintClip != null) blendTree.AddChild(sprintClip, 10.5f);
-            locoState.motion = blendTree;
-
-            // Air / Jump state (prefer Jump01 over Fall01 so legs stay natural inside the robe)
-            var airState = sm.AddState("Air");
-            airState.motion = jumpClip != null ? jumpClip : fallClip;
-
-            var toAir = locoState.AddTransition(airState);
-            toAir.hasExitTime = false;
-            toAir.duration = 0.1f;
-            toAir.AddCondition(AnimatorConditionMode.IfNot, 0, "IsGrounded");
-
-            var toGround = airState.AddTransition(locoState);
-            toGround.hasExitTime = false;
-            toGround.duration = 0.12f;
-            toGround.AddCondition(AnimatorConditionMode.If, 0, "IsGrounded");
-
-            EditorUtility.SetDirty(controller);
-            AssetDatabase.SaveAssets();
 
             // 5. Attach MageVisual to Player (rotated 180 Y so it faces forward, scaled 1.08 so head matches camera)
             var player = GameObject.Find("Player");
@@ -193,6 +145,13 @@ namespace MageArena.EditorTools
             }
             so.ApplyModifiedProperties();
 
+            var cloth = visual.AddComponent<MageClothPhysics>();
+            var soCloth = new SerializedObject(cloth);
+            soCloth.FindProperty("animator").objectReferenceValue = animator;
+            soCloth.FindProperty("movement").objectReferenceValue = player.GetComponent<MageMovementController>();
+            soCloth.FindProperty("visualSync").objectReferenceValue = sync;
+            soCloth.ApplyModifiedProperties();
+
             var renderers = visual.GetComponentsInChildren<Renderer>();
             if (renderers.Length > 0)
             {
@@ -200,6 +159,60 @@ namespace MageArena.EditorTools
                 for (int i = 1; i < renderers.Length; i++) b.Encapsulate(renderers[i].bounds);
                 Debug.Log($"Mage configured! Bounds minY={b.min.y:F3}, maxY={b.max.y:F3}, height={b.size.y:F3}, clipsLoaded={(idleClip != null && walkClip != null && sprintClip != null)}");
             }
+        }
+
+        private static void EnsureExplicitHumanoidBones(ModelImporter importer)
+        {
+            var hd = importer.humanDescription;
+            var map = hd.human.ToDictionary(h => h.humanName, h => h);
+
+            var desired = new (string humanName, string boneName)[]
+            {
+                ("Hips", "hips"),
+                ("Spine", "spine"),
+                ("Chest", "chest"),
+                ("Neck", "neck"),
+                ("Head", "head"),
+                ("LeftShoulder", "shoulder.L"),
+                ("RightShoulder", "shoulder.R"),
+                ("LeftUpperArm", "upper_arm.L"),
+                ("RightUpperArm", "upper_arm.R"),
+                ("LeftLowerArm", "forearm.L"),
+                ("RightLowerArm", "forearm.R"),
+                ("LeftHand", "hand.L"),
+                ("RightHand", "hand.R"),
+                ("Left Thumb Proximal", "thumb.L"),
+                ("Right Thumb Proximal", "thumb.R"),
+                ("Left Index Proximal", "finger4.L"),
+                ("Left Middle Proximal", "finger3.L"),
+                ("Left Ring Proximal", "finger2.L"),
+                ("Left Little Proximal", "finger1.L"),
+                ("Right Index Proximal", "finger4.R"),
+                ("Right Middle Proximal", "finger3.R"),
+                ("Right Ring Proximal", "finger2.R"),
+                ("Right Little Proximal", "finger1.R"),
+                ("LeftUpperLeg", "thigh.L"),
+                ("RightUpperLeg", "thigh.R"),
+                ("LeftLowerLeg", "shin.L"),
+                ("RightLowerLeg", "shin.R"),
+                ("LeftFoot", "foot.L"),
+                ("RightFoot", "foot.R"),
+            };
+
+            var skelNames = new System.Collections.Generic.HashSet<string>(hd.skeleton.Select(s => s.name));
+            foreach (var (hName, bName) in desired)
+            {
+                if (!skelNames.Contains(bName)) continue;
+                var hb = map.TryGetValue(hName, out var existing) ? existing : new HumanBone();
+                hb.humanName = hName;
+                hb.boneName = bName;
+                hb.limit.useDefaultValues = true;
+                map[hName] = hb;
+            }
+
+            hd.human = map.Values.ToArray();
+            importer.humanDescription = hd;
+            importer.SaveAndReimport();
         }
 
         private static AnimationClip LoadClip(string fbxPath)
@@ -246,6 +259,10 @@ namespace MageArena.EditorTools
                 mat.EnableKeyword("_NORMALMAP");
             }
             mat.SetFloat("_Smoothness", smoothness);
+            if (matPath.Contains("Robe"))
+            {
+                mat.SetFloat("_Cull", 0f); // Render both sides so hood interior & wide sleeves are never see-through
+            }
 
             EditorUtility.SetDirty(mat);
             AssetDatabase.SaveAssets();

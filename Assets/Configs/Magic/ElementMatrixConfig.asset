@@ -49,3 +49,7 @@ MonoBehaviour:
   steamColor: {r: 0.86, g: 0.92, b: 0.96, a: 1}
   healColor: {r: 0.3, g: 0.95, b: 0.48, a: 1}
   meleeColor: {r: 0.95, g: 0.92, b: 0.8, a: 1}
+  softParticleMaterial: {fileID: 2100000, guid: c560f7c9f4fda5d4692c6d449742dd04, type: 2}
+  meleeSwingSfx: {fileID: 8300000, guid: 1ac10113ece04de4b825da80e5e3084e, type: 3}
+  meleeHitSfx: {fileID: 8300000, guid: 02ffdd62df16bbd46bb55eab5d722347, type: 3}
+  meleeSfxVolume: 0.75

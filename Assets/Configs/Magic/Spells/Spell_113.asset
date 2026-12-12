@@ -85,3 +85,12 @@ MonoBehaviour:
   rmbExtinguishEnhancedBurn: 0
   rmbCleanseWet: 0
   rmbCleanseSlows: 0
+  lmbCastVfxPrefab: {fileID: 0}
+  lmbProjectileVfxPrefab: {fileID: 0}
+  lmbHitVfxPrefab: {fileID: 0}
+  rmbCastVfxPrefab: {fileID: 0}
+  lmbCastSfx: {fileID: 8300000, guid: f208a9e099ce5434c9cedb410b762b98, type: 3}
+  lmbHitSfx: {fileID: 8300000, guid: d08bd9e806c0a104dbeb06e26a85d046, type: 3}
+  lmbLoopSfx: {fileID: 0}
+  rmbCastSfx: {fileID: 8300000, guid: 4797e15bd6b303140b4a4f9591f63eed, type: 3}
+  sfxVolume: 0.72

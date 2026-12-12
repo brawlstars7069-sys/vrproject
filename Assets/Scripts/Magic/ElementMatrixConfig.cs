@@ -57,5 +57,11 @@ namespace MageArena.Magic
         public Color steamColor = new Color(0.86f, 0.92f, 0.96f);
         public Color healColor = new Color(0.30f, 0.95f, 0.48f);
         public Color meleeColor = new Color(0.95f, 0.92f, 0.80f);
+
+        [Header("Default Melee Audio & Particle Material")]
+        public Material softParticleMaterial;
+        public AudioClip meleeSwingSfx;
+        public AudioClip meleeHitSfx;
+        [Range(0f, 1f)] public float meleeSfxVolume = 0.75f;
     }
 }

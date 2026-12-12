@@ -83,5 +83,16 @@ namespace MageArena.Magic
         public bool rmbExtinguishEnhancedBurn = false;
         public bool rmbCleanseWet = false;
         public bool rmbCleanseSlows = false;
+
+        [Header("VFX & Audio (Optional — swap anytime in Inspector)")]
+        public GameObject lmbCastVfxPrefab;
+        public GameObject lmbProjectileVfxPrefab;
+        public GameObject lmbHitVfxPrefab;
+        public GameObject rmbCastVfxPrefab;
+        public AudioClip lmbCastSfx;
+        public AudioClip lmbHitSfx;
+        public AudioClip lmbLoopSfx;
+        public AudioClip rmbCastSfx;
+        [Range(0f, 1f)] public float sfxVolume = 0.75f;
     }
 }

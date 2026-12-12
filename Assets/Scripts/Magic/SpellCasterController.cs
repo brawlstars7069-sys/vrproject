@@ -14,6 +14,7 @@ namespace MageArena.Magic
         [SerializeField] private MageMovementController movement;
         [SerializeField] private CombatTarget selfTarget;
         [SerializeField] private Transform castOrigin;
+        [SerializeField] private MageArena.Visuals.MageVisualSync visualSync;
 
         private readonly ElementalComboBuffer _comboBuffer = new ElementalComboBuffer();
         private CombatMode _currentMode = CombatMode.Melee;
@@ -24,12 +25,18 @@ namespace MageArena.Magic
         private SpellDefinition _activeSteamSpell;
         private float _steamTickAccum;
         private GameObject _steamVisualCone;
+        private AudioSource _steamLoopAudio;
 
         public CombatMode CurrentMode => _currentMode;
         public ElementalComboBuffer ComboBuffer => _comboBuffer;
         public SpellDatabase Database => spellDatabase;
         public CombatTarget SelfTarget => selfTarget;
         public bool IsChannelingSteam => _isChannelingSteam;
+
+        public event Action<ElementType> OnElementAdded;
+        public event Action<SpellDefinition, bool> OnSpellCast;
+        public event Action OnMeleeAttack;
+        public event Action OnComboCleared;
         public bool IsCombatBlocked =>
             (movement != null && (movement.IsMantling || movement.IsStunned)) ||
             (selfTarget != null && selfTarget.Model != null && selfTarget.Model.IsStunned);
@@ -43,6 +50,7 @@ namespace MageArena.Magic
         {
             if (movement == null) movement = GetComponent<MageMovementController>();
             if (selfTarget == null) selfTarget = GetComponent<CombatTarget>();
+            if (visualSync == null) visualSync = GetComponentInChildren<MageArena.Visuals.MageVisualSync>();
             if (castOrigin == null && movement != null && movement.PlayerCamera != null)
             {
                 castOrigin = movement.PlayerCamera.transform;
@@ -50,6 +58,10 @@ namespace MageArena.Magic
             if (spellDatabase != null && selfTarget != null && selfTarget.MatrixConfig == null)
             {
                 selfTarget.SetConfig(spellDatabase.matrixConfig);
+            }
+            if (spellDatabase != null && spellDatabase.matrixConfig != null)
+            {
+                SpellVfxHelper.SetParticleMaterial(spellDatabase.matrixConfig.softParticleMaterial);
             }
         }
 
@@ -99,6 +111,7 @@ namespace MageArena.Magic
             {
                 StopSteamChannel(false);
                 _comboBuffer.Clear();
+                OnComboCleared?.Invoke();
             }
 
             if (_currentMode == CombatMode.Melee)
@@ -113,9 +126,9 @@ namespace MageArena.Magic
             // Magic Mode: 1 = Water, 2 = Storm, 3 = Flame (Invoker FIFO 3 slots)
             if (!_isChannelingSteam)
             {
-                if (kb.digit1Key.wasPressedThisFrame) _comboBuffer.AddElement(ElementType.Water);
-                if (kb.digit2Key.wasPressedThisFrame) _comboBuffer.AddElement(ElementType.Storm);
-                if (kb.digit3Key.wasPressedThisFrame) _comboBuffer.AddElement(ElementType.Flame);
+                if (kb.digit1Key.wasPressedThisFrame) { _comboBuffer.AddElement(ElementType.Water); OnElementAdded?.Invoke(ElementType.Water); }
+                if (kb.digit2Key.wasPressedThisFrame) { _comboBuffer.AddElement(ElementType.Storm); OnElementAdded?.Invoke(ElementType.Storm); }
+                if (kb.digit3Key.wasPressedThisFrame) { _comboBuffer.AddElement(ElementType.Flame); OnElementAdded?.Invoke(ElementType.Flame); }
             }
 
             // Active channeled Steam (13) while holding LMB
@@ -141,10 +154,14 @@ namespace MageArena.Magic
                     if (spell.lmbIsChanneled && spell.lmbBehavior == SpellLmbBehavior.SteamStream)
                     {
                         StartSteamChannel(spell);
+                        OnSpellCast?.Invoke(spell, false);
+                        MageArena.World.RavenFlockManager.Instance?.AlertArea(transform.position, 16f);
                     }
                     else
                     {
                         CastLmbSpell(spell);
+                        OnSpellCast?.Invoke(spell, false);
+                        MageArena.World.RavenFlockManager.Instance?.AlertArea(transform.position, 18f);
                         _comboBuffer.Clear();
                     }
                 }
@@ -156,6 +173,8 @@ namespace MageArena.Magic
                 if (spell != null)
                 {
                     CastRmbSpell(spell);
+                    OnSpellCast?.Invoke(spell, true);
+                    MageArena.World.RavenFlockManager.Instance?.AlertArea(transform.position, 12f);
                     _comboBuffer.Clear();
                 }
             }
@@ -173,6 +192,12 @@ namespace MageArena.Magic
             Vector3 dir = GetAimDirectionFromMuzzle(origin, range + 4f);
 
             if (movement != null) movement.ApplyAimKick(-1.2f, 0.8f);
+            if (visualSync != null) visualSync.TriggerMelee();
+            OnMeleeAttack?.Invoke();
+            if (cfg != null && cfg.meleeSwingSfx != null)
+            {
+                SpellAudioPlayer.PlayAt(cfg.meleeSwingSfx, origin, cfg.meleeSfxVolume * 0.7f, 0.92f, 1.12f);
+            }
 
             if (SphereCastIgnoringOwner(origin, 0.35f, dir, range, out RaycastHit hit))
             {
@@ -181,11 +206,15 @@ namespace MageArena.Magic
                 {
                     Color color = cfg != null ? cfg.meleeColor : Color.white;
                     target.Model.DealDamage(dmg, false, cfg, color, "MELEE");
-                    SpellVfxHelper.SpawnBurst(hit.point, color, 0.35f, 0.14f);
+                    SpellVfxHelper.SpawnBurst(hit.point, color, 0.45f, 0.2f, cfg);
+                    if (cfg != null && cfg.meleeHitSfx != null)
+                    {
+                        SpellAudioPlayer.PlayAt(cfg.meleeHitSfx, hit.point, cfg.meleeSfxVolume);
+                    }
                 }
                 else
                 {
-                    SpellVfxHelper.SpawnBurst(hit.point, Color.gray, 0.2f, 0.12f);
+                    SpellVfxHelper.SpawnBurst(hit.point, Color.gray, 0.25f, 0.16f, cfg);
                 }
             }
         }
@@ -196,6 +225,14 @@ namespace MageArena.Magic
             Transform aim = GetAimTransform();
             Vector3 origin = GetMuzzleOrigin();
             Vector3 dir = GetAimDirectionFromMuzzle(origin, Mathf.Max(20f, spell.lmbRange));
+
+            // Only spawn custom cast VFX prefab if explicitly assigned (avoids white sphere blocking center of screen)
+            if (spell.lmbCastVfxPrefab != null)
+            {
+                SpellVfxHelper.SpawnPrefabOrBurst(spell.lmbCastVfxPrefab, origin, spell.primaryColor, 0.35f, 0.22f, cfg);
+            }
+            if (spell.lmbCastSfx != null) SpellAudioPlayer.PlayAt(spell.lmbCastSfx, origin, spell.sfxVolume);
+            if (visualSync != null) visualSync.TriggerCast(spell, false);
 
             switch (spell.lmbBehavior)
             {
@@ -210,7 +247,7 @@ namespace MageArena.Magic
                                 customWaterVsElectrifiedBonus: spell.lmbBonusVsElectrified > 0f ? spell.lmbBonusVsElectrified : -1f,
                                 extinguishAnyBurnStrength: spell.lmbExtinguishEnhancedBurn);
                         }
-                    });
+                    }, spell.lmbProjectileVfxPrefab, spell.lmbHitVfxPrefab, spell.lmbHitSfx, spell.sfxVolume, cfg);
                     break;
 
                 case SpellLmbBehavior.TwinWaterStreams: // 11
@@ -230,7 +267,7 @@ namespace MageArena.Magic
                                     customWaterVsElectrifiedBonus: spell.lmbBonusVsElectrified > 0f ? spell.lmbBonusVsElectrified : -1f,
                                     extinguishAnyBurnStrength: spell.lmbExtinguishEnhancedBurn);
                             }
-                        });
+                        }, spell.lmbProjectileVfxPrefab, spell.lmbHitVfxPrefab, spell.lmbHitSfx, spell.sfxVolume * 0.7f, cfg);
                     }
                     break;
 
@@ -259,7 +296,7 @@ namespace MageArena.Magic
                                 customSteamBonus: spell.lmbBonusVsWet,
                                 customBurningFlashBonus: spell.lmbBonusVsBurning);
                         }
-                    });
+                    }, spell.lmbProjectileVfxPrefab, spell.lmbHitVfxPrefab, spell.lmbHitSfx, spell.sfxVolume, cfg);
                     break;
 
                 case SpellLmbBehavior.ShockingWater: // 12
@@ -271,7 +308,7 @@ namespace MageArena.Magic
                             target.Model.RemoveWet();
                             target.Model.DealDamage(spell.lmbBaseDamage, false, cfg, spell.primaryColor, "SHOCK WATER");
                         }
-                    });
+                    }, spell.lmbProjectileVfxPrefab, spell.lmbHitVfxPrefab, spell.lmbHitSfx, spell.sfxVolume, cfg);
                     break;
 
                 case SpellLmbBehavior.TsunamiWave: // 111
@@ -301,7 +338,9 @@ namespace MageArena.Magic
                         true,
                         whirlOwnerDmg,
                         selfTarget,
-                        cfg);
+                        cfg,
+                        spell.lmbLoopSfx,
+                        spell.sfxVolume);
                     break;
 
                 case SpellLmbBehavior.BoilingWater: // 113
@@ -334,8 +373,11 @@ namespace MageArena.Magic
                             spell.lmbSlowPercent,
                             cfg.selfHazardDamageMultiplier,
                             selfTarget,
-                            cfg);
-                    });
+                            cfg,
+                            0f,
+                            spell.lmbLoopSfx,
+                            spell.sfxVolume);
+                    }, spell.lmbProjectileVfxPrefab, spell.lmbHitVfxPrefab, spell.lmbHitSfx, spell.sfxVolume, cfg);
                     break;
 
                 case SpellLmbBehavior.SkyWrathAoE: // 222
@@ -372,7 +414,9 @@ namespace MageArena.Magic
                         spell.lmbPullForce,
                         spell.lmbUpwardLaunch,
                         selfTarget,
-                        cfg);
+                        cfg,
+                        spell.lmbLoopSfx,
+                        spell.sfxVolume);
                     break;
 
                 case SpellLmbBehavior.MagmaOrb: // 233
@@ -424,6 +468,10 @@ namespace MageArena.Magic
             if (selfTarget == null || spellDatabase == null) return;
             var cfg = spellDatabase.matrixConfig;
             Transform aim = GetAimTransform();
+
+            if (spell.rmbCastSfx != null) SpellAudioPlayer.PlayAt(spell.rmbCastSfx, transform.position + Vector3.up, spell.sfxVolume);
+            if (visualSync != null) visualSync.TriggerCast(spell, true);
+            if (spell.rmbCastVfxPrefab != null) SpellVfxHelper.SpawnPrefabOrBurst(spell.rmbCastVfxPrefab, transform.position + Vector3.up, spell.primaryColor, 1.0f, 0.35f, cfg);
 
             switch (spell.rmbBehavior)
             {
@@ -719,7 +767,6 @@ namespace MageArena.Magic
         {
             _isChannelingSteam = true;
             _activeSteamSpell = spell;
-            // Preload accumulator so even a brief click deals an immediate first tick
             _steamTickAccum = Mathf.Max(0.1f, spell.lmbTickInterval);
 
             if (_steamVisualCone == null)
@@ -729,11 +776,21 @@ namespace MageArena.Magic
                 SpellVfxHelper.DisableAndDestroyCollider(_steamVisualCone);
                 var r = _steamVisualCone.GetComponent<Renderer>();
                 if (r != null) r.sharedMaterial = SpellVfxHelper.GetColorMaterial(spell.primaryColor, true);
+                SpellVfxHelper.SpawnTrailParticles(_steamVisualCone, spell.primaryColor, 0.55f, 65f, spellDatabase != null ? spellDatabase.matrixConfig : null);
             }
 
             UpdateSteamVisualTransform(spell.lmbRange);
+            // Activate BEFORE attaching/playing AudioSource to avoid "Can not play a disabled audio source"
             _steamVisualCone.SetActive(true);
+
+            if (spell.lmbLoopSfx != null)
+            {
+                if (_steamLoopAudio == null) _steamLoopAudio = SpellAudioPlayer.AttachLoop(_steamVisualCone, spell.lmbLoopSfx, spell.sfxVolume * 0.7f, 22f);
+                else if (!_steamLoopAudio.isPlaying) _steamLoopAudio.Play();
+            }
+
             UpdateSteamChannel(0f);
+            if (visualSync != null) visualSync.SetChanneling(true);
         }
 
         private void UpdateSteamChannel(float dt)
@@ -791,6 +848,10 @@ namespace MageArena.Magic
             if (!_isChannelingSteam) return;
             _isChannelingSteam = false;
             _activeSteamSpell = null;
+            if (_steamLoopAudio != null && _steamLoopAudio.isPlaying)
+            {
+                _steamLoopAudio.Stop();
+            }
             if (_steamVisualCone != null)
             {
                 _steamVisualCone.SetActive(false);
@@ -799,6 +860,7 @@ namespace MageArena.Magic
             {
                 _comboBuffer.Clear();
             }
+            if (visualSync != null) visualSync.SetChanneling(false);
         }
 
         private Transform GetAimTransform()

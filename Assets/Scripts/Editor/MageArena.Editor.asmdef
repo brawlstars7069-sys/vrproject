@@ -3,7 +3,9 @@
   "rootNamespace": "MageArena.EditorTools",
   "references": [
     "MageArena.Runtime",
-    "UnityEngine.UI"
+    "UnityEngine.UI",
+    "Unity.RenderPipelines.Core.Runtime",
+    "Unity.RenderPipelines.Universal.Runtime"
   ],
   "includePlatforms": [
     "Editor"
