@@ -123,6 +123,7 @@ Material:
     - _DetailAlbedoMapScale: 1
     - _DetailNormalMapScale: 1
     - _DstBlend: 0
+    - _DstBlendAlpha: 0
     - _Enable_Top_Color: 1
     - _EnvironmentReflections: 1
     - _GlossMapScale: 0
@@ -141,23 +142,26 @@ Material:
     - _QueueOffset: 0
     - _Range: 0
     - _ReceiveShadows: 1
+    - _ScreenSpaceReflections: 1
+    - _ScreenSpaceReflectionsContributeTransparent: 1
     - _Smoothness: 0
     - _SmoothnessTextureChannel: 0
     - _SpecularHighlights: 1
     - _SrcBlend: 1
+    - _SrcBlendAlpha: 1
     - _Start_Bend_Range: 0.508
     - _Start_To_Bend_Range: 1
     - _Start_to_bend_range: 1
     - _Surface: 0
     - _Value: 0
     - _WIND_OVERLAY: 1
-    - _Wave_Scale: 0.5
+    - _Wave_Scale: 1
     - _WindSpeed: 0.5
     - _WindStrength: 0.5
     - _Wind_Direction: 0
-    - _Wind_Speed: 0.14
-    - _Wind_Strength: 0.25
-    - _Wind_Variation: 1
+    - _Wind_Speed: 2.4
+    - _Wind_Strength: 0.2
+    - _Wind_Variation: 0
     - _WorkflowMode: 0
     - _ZTest: 4
     - _ZWrite: 1

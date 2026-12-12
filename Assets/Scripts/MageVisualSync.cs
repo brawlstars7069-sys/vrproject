@@ -56,6 +56,30 @@ namespace MageArena.Visuals
         public float CurrentGroundY { get; private set; }
         public bool IsVisuallyGrounded { get; private set; } = true;
         public bool IsThirdPerson => thirdPersonView;
+        public bool IsRemoteProxy { get; private set; }
+
+        public void SetRemoteProxyMode(bool isRemote)
+        {
+            IsRemoteProxy = isRemote;
+            if (isRemote)
+            {
+                thirdPersonView = true;
+                ApplyVisibilityMode();
+            }
+        }
+
+        public void ApplyNetworkAnimState(float speed, bool grounded, bool sliding, bool crouching, bool mantling, bool stunned, bool channeling)
+        {
+            if (animator == null || animator.runtimeAnimatorController == null || !animator.enabled) return;
+            animator.SetFloat(SpeedHash, speed, 0.08f, Time.deltaTime);
+            animator.SetBool(IsGroundedHash, grounded);
+            animator.SetBool(IsSlidingHash, sliding);
+            animator.SetBool(IsCrouchingHash, crouching);
+            animator.SetBool(IsMantlingHash, mantling);
+            animator.SetBool(IsStunnedHash, stunned);
+            animator.SetBool(IsChannelingHash, channeling);
+            _slideBlend = Mathf.Lerp(_slideBlend, sliding ? 1f : 0f, 14f * Time.deltaTime);
+        }
 
         public void TriggerMelee()
         {
@@ -226,6 +250,12 @@ namespace MageArena.Visuals
 
         private void Update()
         {
+            if (IsRemoteProxy)
+            {
+                transform.localRotation = Quaternion.identity;
+                return;
+            }
+
             var kb = Keyboard.current;
             if (kb != null && kb.vKey.wasPressedThisFrame)
             {
@@ -307,6 +337,7 @@ namespace MageArena.Visuals
             Transform rootTransform = transform.parent != null ? transform.parent : transform;
             float skinWidth = _controller != null ? _controller.skinWidth : 0.08f;
             bool isGrounded = _debugPoseOverride != null
+                || IsRemoteProxy
                 || (movement != null && movement.IsGrounded && movement.CurrentState != MovementState.Mantle);
             IsVisuallyGrounded = isGrounded;
 
@@ -411,7 +442,7 @@ namespace MageArena.Visuals
                 }
             }
 
-            if (cameraTransform != null && !thirdPersonView)
+            if (cameraTransform != null && !thirdPersonView && !IsRemoteProxy)
             {
                 cameraTransform.localPosition = firstPersonCamLocalPos;
             }

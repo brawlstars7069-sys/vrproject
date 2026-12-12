@@ -446,6 +446,7 @@ namespace MageArena.Magic
                     {
                         var target = hit.collider.GetComponentInParent<CombatTarget>();
                         if (target != null && target == _owner) continue;
+                        if (target != null && _owner != null) target.LastAttackerClientId = _owner.OwnerClientId;
 
                         transform.position = hit.point;
                         TriggerHit(hit.point, target);
@@ -715,6 +716,7 @@ namespace MageArena.Magic
                 if (target == null) continue;
                 bool isOwner = target == _owner;
                 if (isOwner && (!_affectOwner || _ownerGraceTimer > 0f)) continue;
+                if (!isOwner && _owner != null) target.LastAttackerClientId = _owner.OwnerClientId;
                 if (!_enteredTargets.Add(target)) continue;
 
                 target.Model.RemoveBurning(true, _cfg);
@@ -752,6 +754,7 @@ namespace MageArena.Magic
                 if (target == null || !processed.Add(target)) continue;
                 bool isOwner = target == _owner;
                 if (isOwner && (!_affectOwner || _ownerGraceTimer > 0f)) continue;
+                if (!isOwner && _owner != null) target.LastAttackerClientId = _owner.OwnerClientId;
 
                 if (_kind == HazardKind.LavaPool)
                 {
@@ -888,6 +891,7 @@ namespace MageArena.Magic
                 if (target == null || !processed.Add(target)) continue;
                 bool isOwner = target == _owner;
                 if (isOwner && _ownerGraceTimer > 0f) continue;
+                if (!isOwner && _owner != null) target.LastAttackerClientId = _owner.OwnerClientId;
 
                 Vector3 toCenter = transform.position - target.transform.position;
                 toCenter.y = 0f;

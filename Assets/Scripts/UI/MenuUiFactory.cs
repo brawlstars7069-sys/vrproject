@@ -324,7 +324,7 @@ namespace MageArena.UI
             slider.direction = Slider.Direction.LeftToRight;
         }
 
-        private static Button CreateCompactButton(Transform parent, string name, string label, bool primary)
+        public static Button CreateCompactButton(Transform parent, string name, string label, bool primary)
         {
             var go = new GameObject(name, typeof(RectTransform), typeof(Image), typeof(Button));
             go.transform.SetParent(parent, false);
@@ -340,6 +340,7 @@ namespace MageArena.UI
             colors.normalColor = primary ? new Color(0.18f, 0.22f, 0.30f, 0.94f) : BtnNormal;
             colors.highlightedColor = primary ? new Color(0.28f, 0.31f, 0.40f, 0.98f) : BtnHover;
             colors.pressedColor = BtnPressed;
+            colors.disabledColor = BtnDisabled;
             btn.colors = colors;
             btn.targetGraphic = img;
 
@@ -350,6 +351,51 @@ namespace MageArena.UI
             txt.rectTransform.offsetMax = Vector2.zero;
 
             return btn;
+        }
+
+        public static InputField CreateInputField(
+            Transform parent, string name, string placeholderText, string initialValue,
+            int characterLimit = 24, InputField.ContentType contentType = InputField.ContentType.Standard)
+        {
+            var go = new GameObject(name, typeof(RectTransform), typeof(Image), typeof(InputField));
+            go.transform.SetParent(parent, false);
+            var rt = go.GetComponent<RectTransform>();
+            rt.sizeDelta = new Vector2(0f, 44f);
+
+            var img = go.GetComponent<Image>();
+            img.color = new Color(0.08f, 0.11f, 0.17f, 0.94f);
+
+            var outline = go.AddComponent<Outline>();
+            outline.effectColor = new Color(AccentArcane.r, AccentArcane.g, AccentArcane.b, 0.45f);
+            outline.effectDistance = new Vector2(1.2f, -1.2f);
+
+            var ph = CreateText(go.transform, "Placeholder", placeholderText, 18, new Color(0.54f, 0.62f, 0.74f, 0.65f), TextAnchor.MiddleLeft, FontStyle.Italic);
+            var phRt = ph.rectTransform;
+            phRt.anchorMin = Vector2.zero;
+            phRt.anchorMax = Vector2.one;
+            phRt.offsetMin = new Vector2(14f, 0f);
+            phRt.offsetMax = new Vector2(-14f, 0f);
+
+            var txt = CreateText(go.transform, "Text", initialValue ?? string.Empty, 19, TextPrimary, TextAnchor.MiddleLeft, FontStyle.Bold);
+            txt.supportRichText = false;
+            txt.horizontalOverflow = HorizontalWrapMode.Wrap;
+            txt.verticalOverflow = VerticalWrapMode.Truncate;
+            var txtRt = txt.rectTransform;
+            txtRt.anchorMin = Vector2.zero;
+            txtRt.anchorMax = Vector2.one;
+            txtRt.offsetMin = new Vector2(14f, 0f);
+            txtRt.offsetMax = new Vector2(-14f, 0f);
+
+            var input = go.GetComponent<InputField>();
+            input.targetGraphic = img;
+            input.textComponent = txt;
+            input.placeholder = ph;
+            input.characterLimit = characterLimit;
+            input.contentType = contentType;
+            input.caretColor = AccentGold;
+            input.selectionColor = new Color(AccentArcane.r, AccentArcane.g, AccentArcane.b, 0.35f);
+            input.text = initialValue ?? string.Empty;
+            return input;
         }
     }
 }

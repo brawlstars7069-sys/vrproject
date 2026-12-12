@@ -24,6 +24,11 @@ namespace MageArena.Magic
         public float CurrentHp { get; private set; }
         public bool IsImmortal { get; set; }
 
+        public void ForceSetHp(float hp)
+        {
+            CurrentHp = Mathf.Clamp(hp, 0f, MaxHp);
+        }
+
         public PrimaryStatusType PrimaryStatus { get; private set; } = PrimaryStatusType.None;
         public float PrimaryTimer { get; private set; }
 

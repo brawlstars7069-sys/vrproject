@@ -1,0 +1,319 @@
+using System.Collections.Generic;
+using Unity.Netcode;
+using UnityEngine;
+using UnityEngine.InputSystem;
+using UnityEngine.UI;
+using MageArena.Multiplayer;
+
+namespace MageArena.UI
+{
+    /// <summary>
+    /// In-match multiplayer UI overlay (active only when in a networked session):
+    /// - Top-center FFA match timer + kill limit leader banner
+    /// - Respawn countdown banner when local player is dead
+    /// - Hold TAB scoreboard: Player Name (with [ХОСТ]), K / D / A, and Ping (ms)
+    /// - Match Over screen with winner announcement, final K/D/A table, and return button
+    /// </summary>
+    public class MultiplayerMatchUI : MonoBehaviour
+    {
+        private Canvas _canvas;
+        private Text _timerText;
+        private Text _leaderText;
+        private GameObject _respawnBanner;
+        private Text _respawnText;
+
+        private RectTransform _scoreboardPanel;
+        private readonly List<ScoreRow> _scoreRows = new List<ScoreRow>();
+
+        private GameObject _matchOverRoot;
+        private Text _winnerText;
+        private Text _matchOverSubText;
+
+        private readonly List<NetworkPlayerData> _sortedBuffer = new List<NetworkPlayerData>(8);
+        private float _refreshTimer;
+
+        private struct ScoreRow
+        {
+            public GameObject Root;
+            public Image Bg;
+            public Text NameText;
+            public Text KillsText;
+            public Text DeathsText;
+            public Text AssistsText;
+            public Text PingText;
+        }
+
+        private void Awake()
+        {
+            if (NetworkManager.Singleton == null || !NetworkManager.Singleton.IsListening)
+            {
+                enabled = false;
+                return;
+            }
+
+            MenuUiFactory.EnsureEventSystem();
+            BuildUI();
+        }
+
+        private void Update()
+        {
+            var lobby = LobbyAndMatchManager.Instance;
+            if (lobby == null || !lobby.IsSpawned) return;
+
+            bool isMatchOver = lobby.Phase.Value == MatchPhase.MatchOver;
+            bool tabHeld = Keyboard.current != null && Keyboard.current.tabKey.isPressed;
+
+            if (_scoreboardPanel != null)
+            {
+                _scoreboardPanel.gameObject.SetActive(tabHeld || isMatchOver);
+            }
+
+            if (_matchOverRoot != null && _matchOverRoot.activeSelf != isMatchOver)
+            {
+                _matchOverRoot.SetActive(isMatchOver);
+                if (isMatchOver)
+                {
+                    Cursor.lockState = CursorLockMode.None;
+                    Cursor.visible = true;
+                    _winnerText.text = $"ПОБЕДИТЕЛЬ: {lobby.WinnerName.Value}";
+                    _matchOverSubText.text = $"Матч завершён  |  Лимит убийств: {lobby.KillLimit.Value}";
+                }
+            }
+
+            // Update match timer
+            float rem = Mathf.Max(0f, lobby.MatchTimeRemaining.Value);
+            int mins = Mathf.FloorToInt(rem / 60f);
+            int secs = Mathf.FloorToInt(rem % 60f);
+            if (_timerText != null) _timerText.text = $"{mins:00}:{secs:00}";
+
+            // Respawn banner for local player
+            UpdateLocalRespawnBanner();
+
+            // Refresh scoreboard & leader text at 4 Hz (or immediately while Tab is held)
+            _refreshTimer += Time.deltaTime;
+            if (_refreshTimer >= 0.25f || tabHeld || isMatchOver)
+            {
+                _refreshTimer = 0f;
+                RefreshScoreboard(lobby);
+            }
+        }
+
+        private void UpdateLocalRespawnBanner()
+        {
+            if (_respawnBanner == null || NetworkManager.Singleton == null) return;
+            var localObj = NetworkManager.Singleton.LocalClient?.PlayerObject;
+            var netPlayer = localObj != null ? localObj.GetComponent<NetworkPlayerController>() : null;
+            bool show = netPlayer != null && netPlayer.IsDead.Value &&
+                        (LobbyAndMatchManager.Instance == null || LobbyAndMatchManager.Instance.Phase.Value == MatchPhase.Playing);
+
+            _respawnBanner.SetActive(show);
+            if (show && _respawnText != null)
+            {
+                int sec = Mathf.CeilToInt(netPlayer.RespawnCountdown.Value);
+                _respawnText.text = $"ВЫ ПОГИБЛИ  —  ВОЗРОЖДЕНИЕ ЧЕРЕЗ {Mathf.Max(1, sec)}...";
+            }
+        }
+
+        private void RefreshScoreboard(LobbyAndMatchManager lobby)
+        {
+            if (lobby.Players == null) return;
+            _sortedBuffer.Clear();
+            for (int i = 0; i < lobby.Players.Count; i++)
+            {
+                _sortedBuffer.Add(lobby.Players[i]);
+            }
+            _sortedBuffer.Sort((a, b) =>
+            {
+                int k = b.Kills.CompareTo(a.Kills);
+                if (k != 0) return k;
+                int d = a.Deaths.CompareTo(b.Deaths);
+                if (d != 0) return d;
+                return b.Assists.CompareTo(a.Assists);
+            });
+
+            if (_leaderText != null && _sortedBuffer.Count > 0)
+            {
+                var top = _sortedBuffer[0];
+                _leaderText.text = $"Лидер: {top.PlayerName} ({top.Kills} / {lobby.KillLimit.Value})   |   [TAB] Счёт";
+            }
+
+            ulong localId = NetworkManager.Singleton != null ? NetworkManager.Singleton.LocalClientId : ulong.MaxValue;
+            for (int i = 0; i < _scoreRows.Count; i++)
+            {
+                if (i < _sortedBuffer.Count)
+                {
+                    var p = _sortedBuffer[i];
+                    _scoreRows[i].Root.SetActive(true);
+                    bool isLocal = p.ClientId == localId;
+                    _scoreRows[i].Bg.color = isLocal
+                        ? new Color(0.16f, 0.25f, 0.38f, 0.85f)
+                        : new Color(0.08f, 0.11f, 0.17f, 0.72f);
+
+                    string hostTag = p.IsHost ? " [ХОСТ]" : "";
+                    _scoreRows[i].NameText.text = $"{p.PlayerName}{hostTag}";
+                    _scoreRows[i].KillsText.text = p.Kills.ToString();
+                    _scoreRows[i].DeathsText.text = p.Deaths.ToString();
+                    _scoreRows[i].AssistsText.text = p.Assists.ToString();
+                    _scoreRows[i].PingText.text = $"{p.PingMs} ms";
+                    _scoreRows[i].PingText.color = p.PingMs < 60
+                        ? new Color(0.42f, 0.92f, 0.56f, 1f)
+                        : (p.PingMs < 130 ? MenuUiFactory.AccentGold : new Color(1f, 0.45f, 0.40f, 1f));
+                }
+                else
+                {
+                    _scoreRows[i].Root.SetActive(false);
+                }
+            }
+        }
+
+        private void BuildUI()
+        {
+            _canvas = MenuUiFactory.CreateOverlayCanvas("MultiplayerMatchCanvas", 60);
+
+            // --- TOP-CENTER MATCH TIMER & LEADER BAR ---
+            var topBar = MenuUiFactory.CreatePanel(_canvas.transform, "TopMatchBar", new Color(0.05f, 0.07f, 0.11f, 0.76f), true);
+            topBar.anchorMin = new Vector2(0.5f, 1f);
+            topBar.anchorMax = new Vector2(0.5f, 1f);
+            topBar.pivot = new Vector2(0.5f, 1f);
+            topBar.anchoredPosition = new Vector2(0f, -14f);
+            topBar.sizeDelta = new Vector2(460f, 64f);
+
+            var topVlg = topBar.gameObject.AddComponent<VerticalLayoutGroup>();
+            topVlg.padding = new RectOffset(14, 14, 6, 6);
+            topVlg.spacing = 2f;
+            topVlg.childAlignment = TextAnchor.MiddleCenter;
+            topVlg.childControlWidth = true;
+            topVlg.childControlHeight = false;
+
+            _timerText = MenuUiFactory.CreateText(topBar, "Timer", "05:00", 26, MenuUiFactory.AccentGold, TextAnchor.MiddleCenter, FontStyle.Bold);
+            _timerText.rectTransform.sizeDelta = new Vector2(0f, 30f);
+
+            _leaderText = MenuUiFactory.CreateText(topBar, "Leader", "Каждый сам за себя  |  [TAB] Счёт", 14, MenuUiFactory.TextMuted, TextAnchor.MiddleCenter);
+            _leaderText.rectTransform.sizeDelta = new Vector2(0f, 20f);
+
+            // --- RESPAWN BANNER ---
+            var respPanel = MenuUiFactory.CreatePanel(_canvas.transform, "RespawnBanner", new Color(0.28f, 0.06f, 0.08f, 0.84f), true);
+            respPanel.anchorMin = new Vector2(0.5f, 0.5f);
+            respPanel.anchorMax = new Vector2(0.5f, 0.5f);
+            respPanel.pivot = new Vector2(0.5f, 0.5f);
+            respPanel.anchoredPosition = new Vector2(0f, 95f);
+            respPanel.sizeDelta = new Vector2(560f, 62f);
+            _respawnText = MenuUiFactory.CreateText(respPanel, "RespawnText", "ВЫ ПОГИБЛИ", 24, Color.white, TextAnchor.MiddleCenter, FontStyle.Bold);
+            _respawnText.rectTransform.anchorMin = Vector2.zero;
+            _respawnText.rectTransform.anchorMax = Vector2.one;
+            _respawnBanner = respPanel.gameObject;
+            _respawnBanner.SetActive(false);
+
+            // --- MATCH OVER HEADER + RETURN BUTTON ---
+            _matchOverRoot = new GameObject("MatchOverRoot", typeof(RectTransform));
+            _matchOverRoot.transform.SetParent(_canvas.transform, false);
+            var moRt = _matchOverRoot.GetComponent<RectTransform>();
+            moRt.anchorMin = Vector2.zero;
+            moRt.anchorMax = Vector2.one;
+            moRt.offsetMin = Vector2.zero;
+            moRt.offsetMax = Vector2.zero;
+
+            var winBanner = MenuUiFactory.CreatePanel(_matchOverRoot.transform, "WinnerBanner", new Color(0.06f, 0.09f, 0.14f, 0.90f), true);
+            winBanner.anchorMin = new Vector2(0.5f, 0.5f);
+            winBanner.anchorMax = new Vector2(0.5f, 0.5f);
+            winBanner.pivot = new Vector2(0.5f, 0.5f);
+            winBanner.anchoredPosition = new Vector2(0f, 265f);
+            winBanner.sizeDelta = new Vector2(680f, 92f);
+
+            _winnerText = MenuUiFactory.CreateText(winBanner, "Winner", "ПОБЕДИТЕЛЬ", 32, MenuUiFactory.AccentGold, TextAnchor.UpperCenter, FontStyle.Bold);
+            _winnerText.rectTransform.anchorMin = new Vector2(0f, 0.42f);
+            _winnerText.rectTransform.anchorMax = new Vector2(1f, 0.95f);
+
+            _matchOverSubText = MenuUiFactory.CreateText(winBanner, "Sub", "", 17, MenuUiFactory.TextPrimary, TextAnchor.LowerCenter);
+            _matchOverSubText.rectTransform.anchorMin = new Vector2(0f, 0.08f);
+            _matchOverSubText.rectTransform.anchorMax = new Vector2(1f, 0.45f);
+
+            var exitBtn = MenuUiFactory.CreateCompactButton(_matchOverRoot.transform, "ExitMatchBtn", "Выход в главное меню", primary: true);
+            var exitRt = exitBtn.GetComponent<RectTransform>();
+            exitRt.anchorMin = new Vector2(0.5f, 0.5f);
+            exitRt.anchorMax = new Vector2(0.5f, 0.5f);
+            exitRt.pivot = new Vector2(0.5f, 0.5f);
+            exitRt.anchoredPosition = new Vector2(0f, -255f);
+            exitRt.sizeDelta = new Vector2(300f, 54f);
+            exitBtn.onClick.AddListener(() => NetworkGameManager.Instance?.LeaveSessionAndReturnToMenu());
+            _matchOverRoot.SetActive(false);
+
+            // --- TAB SCOREBOARD PANEL ---
+            _scoreboardPanel = MenuUiFactory.CreatePanel(_canvas.transform, "TabScoreboard", new Color(0.045f, 0.062f, 0.10f, 0.86f), true);
+            _scoreboardPanel.anchorMin = new Vector2(0.5f, 0.5f);
+            _scoreboardPanel.anchorMax = new Vector2(0.5f, 0.5f);
+            _scoreboardPanel.pivot = new Vector2(0.5f, 0.5f);
+            _scoreboardPanel.sizeDelta = new Vector2(740f, 390f);
+
+            var sbVlg = _scoreboardPanel.gameObject.AddComponent<VerticalLayoutGroup>();
+            sbVlg.padding = new RectOffset(24, 24, 18, 18);
+            sbVlg.spacing = 8f;
+            sbVlg.childControlWidth = true;
+            sbVlg.childControlHeight = false;
+            sbVlg.childForceExpandWidth = true;
+
+            var sbTitle = MenuUiFactory.CreateText(_scoreboardPanel, "SbTitle", "ТАБЛИЦА ИГРОКОВ  —  КАЖДЫЙ САМ ЗА СЕБЯ", 22, MenuUiFactory.AccentGold, TextAnchor.MiddleCenter, FontStyle.Bold);
+            sbTitle.rectTransform.sizeDelta = new Vector2(0f, 32f);
+
+            // Header row
+            var hdr = CreateScoreboardRowLayout(_scoreboardPanel, "Header", new Color(0.10f, 0.14f, 0.22f, 0.90f), 34f,
+                out var hName, out var hK, out var hD, out var hA, out var hPing);
+            hName.text = "НИКНЕЙМ"; hName.color = MenuUiFactory.TextMuted;
+            hK.text = "K"; hK.color = MenuUiFactory.AccentGold;
+            hD.text = "D"; hD.color = new Color(1f, 0.55f, 0.52f, 1f);
+            hA.text = "A"; hA.color = MenuUiFactory.AccentArcane;
+            hPing.text = "ПИНГ"; hPing.color = MenuUiFactory.TextMuted;
+
+            _scoreRows.Clear();
+            for (int i = 0; i < 6; i++)
+            {
+                var rowGo = CreateScoreboardRowLayout(_scoreboardPanel, $"Row_{i}", new Color(0.08f, 0.11f, 0.17f, 0.72f), 40f,
+                    out var nTxt, out var kTxt, out var dTxt, out var aTxt, out var pTxt);
+                rowGo.SetActive(false);
+                _scoreRows.Add(new ScoreRow
+                {
+                    Root = rowGo,
+                    Bg = rowGo.GetComponent<Image>(),
+                    NameText = nTxt,
+                    KillsText = kTxt,
+                    DeathsText = dTxt,
+                    AssistsText = aTxt,
+                    PingText = pTxt
+                });
+            }
+
+            _scoreboardPanel.gameObject.SetActive(false);
+        }
+
+        private static GameObject CreateScoreboardRowLayout(
+            Transform parent, string name, Color bgColor, float height,
+            out Text nameTxt, out Text kTxt, out Text dTxt, out Text aTxt, out Text pingTxt)
+        {
+            var panel = MenuUiFactory.CreatePanel(parent, name, bgColor, false);
+            panel.sizeDelta = new Vector2(0f, height);
+            var hlg = panel.gameObject.AddComponent<HorizontalLayoutGroup>();
+            hlg.padding = new RectOffset(16, 16, 4, 4);
+            hlg.spacing = 10f;
+            hlg.childControlWidth = true;
+            hlg.childControlHeight = true;
+            hlg.childForceExpandWidth = false;
+
+            nameTxt = MenuUiFactory.CreateText(panel, "Name", "", 18, MenuUiFactory.TextPrimary, TextAnchor.MiddleLeft, FontStyle.Bold);
+            nameTxt.gameObject.AddComponent<LayoutElement>().flexibleWidth = 1f;
+
+            kTxt = MenuUiFactory.CreateText(panel, "K", "0", 18, MenuUiFactory.TextPrimary, TextAnchor.MiddleCenter, FontStyle.Bold);
+            kTxt.gameObject.AddComponent<LayoutElement>().preferredWidth = 65f;
+
+            dTxt = MenuUiFactory.CreateText(panel, "D", "0", 18, MenuUiFactory.TextPrimary, TextAnchor.MiddleCenter, FontStyle.Bold);
+            dTxt.gameObject.AddComponent<LayoutElement>().preferredWidth = 65f;
+
+            aTxt = MenuUiFactory.CreateText(panel, "A", "0", 18, MenuUiFactory.TextPrimary, TextAnchor.MiddleCenter, FontStyle.Bold);
+            aTxt.gameObject.AddComponent<LayoutElement>().preferredWidth = 65f;
+
+            pingTxt = MenuUiFactory.CreateText(panel, "Ping", "0 ms", 17, MenuUiFactory.TextPrimary, TextAnchor.MiddleRight, FontStyle.Bold);
+            pingTxt.gameObject.AddComponent<LayoutElement>().preferredWidth = 95f;
+
+            return panel.gameObject;
+        }
+    }
+}

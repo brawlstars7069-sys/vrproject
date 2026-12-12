@@ -23,6 +23,8 @@ namespace MageArena.UI
         private Text _volumeText;
         private Slider _sensSlider;
         private Text _sensText;
+        private InputField _nicknameInput;
+        private MultiplayerMenuUI _multiplayerUi;
 
         private Vector3 _camBasePos;
         private Quaternion _camBaseRot;
@@ -150,7 +152,12 @@ namespace MageArena.UI
             var playBtn = MenuUiFactory.CreateMenuButton(_mainPanel, "PlayButton", "Играть", interactable: true, primaryAccent: true);
             playBtn.onClick.AddListener(OnPlayClicked);
 
-            MenuUiFactory.CreateMenuButton(_mainPanel, "ServerButton", "Выбор сервера", interactable: false, primaryAccent: false, badge: "скоро");
+            var serverBtn = MenuUiFactory.CreateMenuButton(_mainPanel, "ServerButton", "Выбор сервера", interactable: true, primaryAccent: false);
+            serverBtn.onClick.AddListener(() =>
+            {
+                ShowSettings(false);
+                _multiplayerUi?.OpenServerSelect();
+            });
 
             var settingsBtn = MenuUiFactory.CreateMenuButton(_mainPanel, "SettingsButton", "Настройки", interactable: true, primaryAccent: false);
             settingsBtn.onClick.AddListener(() => ShowSettings(true));
@@ -177,8 +184,37 @@ namespace MageArena.UI
 
             _settingsPanel.gameObject.SetActive(false);
 
+            // Bottom-right Nickname Input Card (for multiplayer display)
+            var nickCard = MenuUiFactory.CreatePanel(_canvas.transform, "NicknameCard", new Color(0.055f, 0.072f, 0.115f, 0.82f), withBorder: true);
+            nickCard.anchorMin = new Vector2(1f, 0f);
+            nickCard.anchorMax = new Vector2(1f, 0f);
+            nickCard.pivot = new Vector2(1f, 0f);
+            nickCard.anchoredPosition = new Vector2(-36f, 26f);
+            nickCard.sizeDelta = new Vector2(310f, 94f);
+
+            var nVlg = nickCard.gameObject.AddComponent<VerticalLayoutGroup>();
+            nVlg.padding = new RectOffset(16, 16, 10, 12);
+            nVlg.spacing = 6f;
+            nVlg.childControlWidth = true;
+            nVlg.childControlHeight = false;
+            nVlg.childForceExpandWidth = true;
+
+            var nLbl = MenuUiFactory.CreateText(nickCard, "NickLabel", "НИКНЕЙМ В СЕТИ", 14, MenuUiFactory.AccentGold, TextAnchor.MiddleLeft, FontStyle.Bold);
+            nLbl.rectTransform.sizeDelta = new Vector2(0f, 20f);
+
+            _nicknameInput = MenuUiFactory.CreateInputField(nickCard, "NicknameInput", "Введите никнейм...", GameSettings.PlayerName, characterLimit: 16);
+            _nicknameInput.onEndEdit.AddListener(val =>
+            {
+                GameSettings.PlayerName = val;
+                _nicknameInput.SetTextWithoutNotify(GameSettings.PlayerName);
+            });
+
+            // Multiplayer Server Select & Lobby Overlay
+            _multiplayerUi = gameObject.GetComponent<MultiplayerMenuUI>() ?? gameObject.AddComponent<MultiplayerMenuUI>();
+            _multiplayerUi.Initialize(_canvas);
+
             // Subtle version tag bottom-left
-            var version = MenuUiFactory.CreateText(_canvas.transform, "VersionTag", "ALPHA v0.3", 15, new Color(0.58f, 0.65f, 0.76f, 0.52f), TextAnchor.LowerLeft);
+            var version = MenuUiFactory.CreateText(_canvas.transform, "VersionTag", "ALPHA v0.4 — LAN / RADMIN", 15, new Color(0.58f, 0.65f, 0.76f, 0.52f), TextAnchor.LowerLeft);
             version.rectTransform.anchorMin = new Vector2(0f, 0f);
             version.rectTransform.anchorMax = new Vector2(0f, 0f);
             version.rectTransform.pivot = new Vector2(0f, 0f);

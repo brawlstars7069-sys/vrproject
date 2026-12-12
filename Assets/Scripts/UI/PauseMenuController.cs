@@ -63,7 +63,8 @@ namespace MageArena.UI
         public void SetPaused(bool paused)
         {
             _isPaused = paused;
-            Time.timeScale = paused ? 0f : 1f;
+            bool isMultiplayer = Unity.Netcode.NetworkManager.Singleton != null && Unity.Netcode.NetworkManager.Singleton.IsListening;
+            Time.timeScale = (paused && !isMultiplayer) ? 0f : 1f;
 
             if (_backdrop != null) _backdrop.SetActive(paused);
             if (_pauseCard != null) _pauseCard.gameObject.SetActive(paused);
@@ -94,6 +95,11 @@ namespace MageArena.UI
             Time.timeScale = 1f;
             Cursor.lockState = CursorLockMode.None;
             Cursor.visible = true;
+            if (MageArena.Multiplayer.NetworkGameManager.Instance != null && MageArena.Multiplayer.NetworkGameManager.Instance.IsInMultiplayerSession)
+            {
+                MageArena.Multiplayer.NetworkGameManager.Instance.LeaveSessionAndReturnToMenu();
+                return;
+            }
             SceneManager.LoadScene(mainMenuSceneName);
         }
 

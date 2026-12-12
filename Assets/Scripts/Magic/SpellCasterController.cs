@@ -35,8 +35,11 @@ namespace MageArena.Magic
 
         public event Action<ElementType> OnElementAdded;
         public event Action<SpellDefinition, bool> OnSpellCast;
+        public event Action<string, bool, Vector3, Vector3> OnNetworkSpellCast;
+        public event Action<Vector3, Vector3> OnNetworkMeleeAttack;
         public event Action OnMeleeAttack;
         public event Action OnComboCleared;
+        public bool AcceptLocalInput { get; set; } = true;
         public bool IsCombatBlocked =>
             (movement != null && (movement.IsMantling || movement.IsStunned)) ||
             (selfTarget != null && selfTarget.Model != null && selfTarget.Model.IsStunned);
@@ -80,6 +83,8 @@ namespace MageArena.Magic
             {
                 _meleeCooldownTimer -= Time.deltaTime;
             }
+
+            if (!AcceptLocalInput) return;
 
             var kb = Keyboard.current;
             var mouse = Mouse.current;
@@ -172,6 +177,7 @@ namespace MageArena.Magic
                 var spell = CurrentPreparedSpell;
                 if (spell != null)
                 {
+                    OnNetworkSpellCast?.Invoke(spell.comboCode, true, transform.position + Vector3.up, transform.forward);
                     CastRmbSpell(spell);
                     OnSpellCast?.Invoke(spell, true);
                     MageArena.World.RavenFlockManager.Instance?.AlertArea(transform.position, 12f);
@@ -190,10 +196,24 @@ namespace MageArena.Magic
 
             Vector3 origin = GetMuzzleOrigin();
             Vector3 dir = GetAimDirectionFromMuzzle(origin, range + 4f);
+            OnNetworkMeleeAttack?.Invoke(origin, dir);
+            ExecuteMeleeInternal(origin, dir, isLocal: true);
+        }
 
-            if (movement != null) movement.ApplyAimKick(-1.2f, 0.8f);
+        public void ExecuteRemoteMelee(Vector3 origin, Vector3 dir)
+        {
+            ExecuteMeleeInternal(origin, dir, isLocal: false);
+        }
+
+        private void ExecuteMeleeInternal(Vector3 origin, Vector3 dir, bool isLocal)
+        {
+            var cfg = spellDatabase != null ? spellDatabase.matrixConfig : null;
+            float dmg = cfg != null ? cfg.meleeDamage : 20f;
+            float range = cfg != null ? cfg.meleeRange : 2.4f;
+
+            if (isLocal && movement != null) movement.ApplyAimKick(-1.2f, 0.8f);
             if (visualSync != null) visualSync.TriggerMelee();
-            OnMeleeAttack?.Invoke();
+            if (isLocal) OnMeleeAttack?.Invoke();
             if (cfg != null && cfg.meleeSwingSfx != null)
             {
                 SpellAudioPlayer.PlayAt(cfg.meleeSwingSfx, origin, cfg.meleeSfxVolume * 0.7f, 0.92f, 1.12f);
@@ -204,6 +224,7 @@ namespace MageArena.Magic
                 var target = hit.collider.GetComponentInParent<CombatTarget>();
                 if (target != null && target != selfTarget)
                 {
+                    if (selfTarget != null) target.LastAttackerClientId = selfTarget.OwnerClientId;
                     Color color = cfg != null ? cfg.meleeColor : Color.white;
                     target.Model.DealDamage(dmg, false, cfg, color, "MELEE");
                     SpellVfxHelper.SpawnBurst(hit.point, color, 0.45f, 0.2f, cfg);
@@ -219,12 +240,27 @@ namespace MageArena.Magic
             }
         }
 
+        public void ExecuteRemoteSpell(string canonicalCode, bool isSelfCast, Vector3 origin, Vector3 dir)
+        {
+            if (spellDatabase == null || string.IsNullOrEmpty(canonicalCode)) return;
+            var spell = spellDatabase.GetSpell(canonicalCode);
+            if (spell == null) return;
+            if (isSelfCast) CastRmbSpell(spell);
+            else CastLmbSpellInternal(spell, origin, dir);
+        }
+
         private void CastLmbSpell(SpellDefinition spell)
+        {
+            Vector3 origin = GetMuzzleOrigin();
+            Vector3 dir = GetAimDirectionFromMuzzle(origin, Mathf.Max(20f, spell.lmbRange));
+            OnNetworkSpellCast?.Invoke(spell.comboCode, false, origin, dir);
+            CastLmbSpellInternal(spell, origin, dir);
+        }
+
+        private void CastLmbSpellInternal(SpellDefinition spell, Vector3 origin, Vector3 dir)
         {
             var cfg = spellDatabase.matrixConfig;
             Transform aim = GetAimTransform();
-            Vector3 origin = GetMuzzleOrigin();
-            Vector3 dir = GetAimDirectionFromMuzzle(origin, Mathf.Max(20f, spell.lmbRange));
 
             // Only spawn custom cast VFX prefab if explicitly assigned (avoids white sphere blocking center of screen)
             if (spell.lmbCastVfxPrefab != null)

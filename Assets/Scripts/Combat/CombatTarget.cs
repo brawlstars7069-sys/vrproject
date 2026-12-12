@@ -21,10 +21,18 @@ namespace MageArena.Combat
         public ElementMatrixConfig MatrixConfig => matrixConfig;
         public bool IsPlayer => isPlayer;
         public bool IsImmortal => isImmortal;
+        public ulong OwnerClientId { get; set; } = ulong.MaxValue;
+        public bool IsNetworkControlled { get; set; }
+        public ulong LastAttackerClientId { get; set; } = ulong.MaxValue;
         public Vector3 CenterPosition => transform.position + Vector3.up * 1.0f;
         public Vector3 PopupAnchor => transform.position + popupOffset;
 
         public event Action<DamagePopupInfo, Vector3> OnDamagePopup;
+
+        public void SyncHpFromServer(float hp)
+        {
+            if (Model != null) Model.ForceSetHp(hp);
+        }
 
         private void Awake()
         {
@@ -63,7 +71,7 @@ namespace MageArena.Combat
                 }
             }
 
-            if (!isImmortal && Model.CurrentHp <= 0f)
+            if (!isImmortal && !IsNetworkControlled && Model.CurrentHp <= 0f)
             {
                 _respawnTimer += Time.deltaTime;
                 if (_respawnTimer >= 1.5f)
