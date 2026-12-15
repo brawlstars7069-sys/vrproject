@@ -120,6 +120,67 @@ namespace MageArena.Visuals
 
         // Smooth locomotion & mode blends
         private float _magicBlend;
+        private float _flagCarryBlend;
+        private bool _isCarryingFlag;
+        private int _carriedFlagTeam;
+        private GameObject _carriedFlag1P;
+        private Renderer[] _carriedFlag1PCloth;
+        private readonly Dictionary<Renderer, Material[]> _originalArmMats = new Dictionary<Renderer, Material[]>();
+        private bool _isBlueTeamRobe;
+
+        public void SetTeamRobeBlue(bool isBlue)
+        {
+            if (_isBlueTeamRobe == isBlue && _originalArmMats.Count > 0) return;
+            _isBlueTeamRobe = isBlue;
+            if (_armRenderers == null || _armRenderers.Length == 0) _armRenderers = GetComponentsInChildren<Renderer>(true);
+
+            var blueMat = isBlue ? Resources.Load<Material>("CTF/Mat_Mage_Robe_Blue") : null;
+            foreach (var r in _armRenderers)
+            {
+                if (r == null) continue;
+                if (_carriedFlag1P != null && r.transform.IsChildOf(_carriedFlag1P.transform)) continue;
+                if (!_originalArmMats.ContainsKey(r)) _originalArmMats[r] = r.sharedMaterials;
+                var orig = _originalArmMats[r];
+                if (!isBlue || blueMat == null)
+                {
+                    r.sharedMaterials = orig;
+                }
+                else
+                {
+                    var mats = new Material[orig.Length];
+                    for (int i = 0; i < orig.Length; i++)
+                    {
+                        bool isRobe = orig[i] != null && (orig[i].name.Contains("Robe") || orig[i].name.Contains("Mage"));
+                        mats[i] = isRobe ? blueMat : orig[i];
+                    }
+                    r.sharedMaterials = mats;
+                }
+            }
+        }
+
+        public void SetCarryingFlag(bool carrying, int flagTeam)
+        {
+            _isCarryingFlag = carrying;
+            if (carrying && flagTeam != 0) _carriedFlagTeam = flagTeam;
+
+            if (carrying && _carriedFlag1P == null)
+            {
+                int vmLayer = LayerMask.NameToLayer("Viewmodel");
+                if (vmLayer < 0) vmLayer = gameObject.layer;
+                _carriedFlag1P = CtfFlagVisualBuilder.CreateCarriedFlagProp(
+                    transform, "CarriedFlag1P", poleLength: 1.55f, clothWidth: 0.42f, clothHeight: 0.62f,
+                    layer: vmLayer, out _carriedFlag1PCloth);
+            }
+
+            if (_carriedFlag1P != null)
+            {
+                _carriedFlag1P.SetActive(carrying);
+                if (carrying)
+                {
+                    CtfFlagVisualBuilder.ApplyFlagTeamMaterial(_carriedFlag1PCloth, _carriedFlagTeam);
+                }
+            }
+        }
         private float _walkBlend;
         private float _sprintBlend;
         private float _crouchBlend;
@@ -501,9 +562,13 @@ namespace MageArena.Visuals
                     }
                 }
             }
-            if (_orbRingRoot != null && _orbRingRoot.gameObject.activeSelf != visible)
+            if (_orbRingRoot != null && _orbRingRoot.gameObject.activeSelf != (visible && !_isCarryingFlag))
             {
-                _orbRingRoot.gameObject.SetActive(visible);
+                _orbRingRoot.gameObject.SetActive(visible && !_isCarryingFlag);
+            }
+            if (_carriedFlag1P != null && _carriedFlag1P.activeSelf != (visible && _isCarryingFlag))
+            {
+                _carriedFlag1P.SetActive(visible && _isCarryingFlag);
             }
         }
 
@@ -546,6 +611,19 @@ namespace MageArena.Visuals
             // 6. Left-hand element-selection finger twitches (1=Thumb, 2=Index, 3=Pinky + Ring!)
             ApplyElementFingerTwitches(ref targetL);
 
+            // 6b. CTF Flag-Carrying two-handed diagonal grip overlay!
+            if (_flagCarryBlend > 0.005f)
+            {
+                ArmPose flagL = BuildFlagCarryPose(isLeft: true);
+                ArmPose flagR = BuildFlagCarryPose(isLeft: false);
+                targetL = ArmPose.Lerp(targetL, flagL, _flagCarryBlend);
+                targetR = ArmPose.Lerp(targetR, flagR, _flagCarryBlend);
+                // Heroic athletic bob & sway while carrying flag
+                float fBob = Mathf.Sin(_bobPhase) * (0.012f * _walkBlend + 0.022f * _sprintBlend);
+                rootOffset += new Vector3(0.01f, -0.02f + fBob, 0.02f) * _flagCarryBlend;
+                rootEuler += new Vector3(2.5f, 0f, -2.5f * Mathf.Cos(_bobPhase * 0.5f) * _sprintBlend) * _flagCarryBlend;
+            }
+
             // 7. Smooth per-joint damping so transitions feel fluid & weighted (instant when debug-frozen)
             if (!_poseInitialized || freezeDebug)
             {
@@ -573,14 +651,86 @@ namespace MageArena.Visuals
             ApplySleeveGravityDrape(_left);
             ApplySleeveGravityDrape(_right);
 
-            // 11. Update 3 orbiting elemental orbs hovering above the Left Palm
-            UpdateElementalOrbs(dt);
+            // 11. Update 3 orbiting elemental orbs hovering above the Left Palm (hidden while carrying flag)
+            if (_isCarryingFlag)
+            {
+                if (_orbRingRoot != null && _orbRingRoot.gameObject.activeSelf) _orbRingRoot.gameObject.SetActive(false);
+                UpdateCarriedFlag1PTransform();
+            }
+            else
+            {
+                UpdateElementalOrbs(dt);
+            }
+        }
+
+        private static ArmPose BuildFlagCarryPose(bool isLeft)
+        {
+            if (isLeft)
+            {
+                // Lower-left hand gripping lower shaft across front of body
+                return new ArmPose
+                {
+                    uaForward = 24f,
+                    uaPitch = -14f,
+                    uaRoll = -12f,
+                    faBend = 56f,
+                    faPitch = 12f,
+                    supination = 18f,
+                    wristPitch = 4f,
+                    wristYaw = 10f,
+                    thumbCurl = 0.72f,
+                    indexCurl = 0.88f,
+                    middleCurl = 0.90f,
+                    ringCurl = 0.90f,
+                    pinkyCurl = 0.88f,
+                    fingerSpread = 0.04f
+                };
+            }
+            // Upper-right hand raised gripping upper shaft diagonally!
+            return new ArmPose
+            {
+                uaForward = 16f,
+                uaPitch = 14f,
+                uaRoll = 10f,
+                faBend = 68f,
+                faPitch = 24f,
+                supination = -18f,
+                wristPitch = -6f,
+                wristYaw = -8f,
+                thumbCurl = 0.72f,
+                indexCurl = 0.88f,
+                middleCurl = 0.90f,
+                ringCurl = 0.90f,
+                pinkyCurl = 0.88f,
+                fingerSpread = 0.04f
+            };
+        }
+
+        private void UpdateCarriedFlag1PTransform()
+        {
+            if (_carriedFlag1P == null || !_carriedFlag1P.activeSelf) return;
+            if (_left.hand == null || _right.hand == null) return;
+
+            Vector3 lGrip = _left.hand.position + _left.hand.forward * 0.04f;
+            Vector3 rGrip = _right.hand.position + _right.hand.forward * 0.04f;
+            Vector3 poleDir = rGrip - lGrip;
+            if (poleDir.sqrMagnitude < 0.005f)
+            {
+                poleDir = transform.TransformDirection(new Vector3(0.65f, 0.55f, 0.25f));
+            }
+            poleDir.Normalize();
+
+            _carriedFlag1P.transform.position = Vector3.Lerp(lGrip, rGrip, 0.56f);
+            Vector3 upRef = Vector3.Cross(poleDir, transform.forward).normalized;
+            if (upRef.y < 0f) upRef = -upRef;
+            _carriedFlag1P.transform.rotation = Quaternion.LookRotation(poleDir, upRef);
         }
 
         private void UpdateBlendsAndTimers(float dt)
         {
             bool isMagic = spellCaster != null && spellCaster.CurrentMode == CombatMode.Magic;
             _magicBlend = Mathf.MoveTowards(_magicBlend, isMagic ? 1f : 0f, dt * 5.8f);
+            _flagCarryBlend = Mathf.MoveTowards(_flagCarryBlend, _isCarryingFlag ? 1f : 0f, dt * 8.5f);
 
             bool isChannel = spellCaster != null && spellCaster.IsChannelingSteam;
             _channelBlend = Mathf.MoveTowards(_channelBlend, isChannel ? 1f : 0f, dt * 8.0f);

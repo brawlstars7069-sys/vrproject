@@ -16,9 +16,12 @@ namespace MageArena.UI
     {
         private static readonly int[] DurationOptionsMin = { 3, 5, 7, 10, 15 };
         private static readonly int[] KillLimitOptions = { 5, 10, 15, 20, 30 };
+        private static readonly int[] FlagLimitOptions = { 1, 2, 3, 5, 7, 10 };
 
+        private GameModeType _selectedMode = GameModeType.CaptureTheFlag;
         private int _durationIndex = 1; // 5 min
         private int _killLimitIndex = 2; // 15 kills
+        private int _flagLimitIndex = 2; // 3 flags
         private int _maxPlayers = 6;
 
         private Canvas _canvas;
@@ -27,6 +30,8 @@ namespace MageArena.UI
         private RectTransform _lobbyCard;
 
         // Server Select controls
+        private Text _modeValText;
+        private Text _scoreLimitLabelText;
         private Text _durationValText;
         private Text _killLimitValText;
         private Text _maxPlayersValText;
@@ -38,6 +43,9 @@ namespace MageArena.UI
         // Lobby controls
         private Text _lobbyInfoText;
         private Text _lobbyAddressText;
+        private GameObject _teamSelectBar;
+        private Button _joinRedTeamBtn;
+        private Button _joinBlueTeamBtn;
         private readonly List<LobbyRowWidgets> _rows = new List<LobbyRowWidgets>();
         private Button _readyButton;
         private Text _readyButtonLabel;
@@ -206,14 +214,37 @@ namespace MageArena.UI
         {
             ushort port = ParsePort(_hostPortInput != null ? _hostPortInput.text : "7777");
             int minutes = DurationOptionsMin[_durationIndex];
-            int kills = KillLimitOptions[_killLimitIndex];
+            int scoreLimit = _selectedMode == GameModeType.CaptureTheFlag
+                ? FlagLimitOptions[_flagLimitIndex]
+                : KillLimitOptions[_killLimitIndex];
             if (NetworkGameManager.Instance != null)
             {
-                NetworkGameManager.Instance.StartHostLobby(minutes, kills, _maxPlayers, port);
+                NetworkGameManager.Instance.StartHostLobby(minutes, scoreLimit, _maxPlayers, port, _selectedMode);
             }
             else
             {
                 SetStatus("Ошибка: NetworkGameManager отсутствует на сцене!", isError: true);
+            }
+        }
+
+        private void ToggleSelectedMode()
+        {
+            _selectedMode = _selectedMode == GameModeType.FreeForAll
+                ? GameModeType.CaptureTheFlag
+                : GameModeType.FreeForAll;
+            RefreshHostModeLabels();
+        }
+
+        private void RefreshHostModeLabels()
+        {
+            bool isCtf = _selectedMode == GameModeType.CaptureTheFlag;
+            if (_modeValText != null) _modeValText.text = isCtf ? "Захват флага" : "Каждый за себя";
+            if (_scoreLimitLabelText != null) _scoreLimitLabelText.text = isCtf ? "Флагов для победы:" : "Убийств для победы:";
+            if (_killLimitValText != null)
+            {
+                _killLimitValText.text = isCtf
+                    ? FlagLimitOptions[_flagLimitIndex].ToString()
+                    : KillLimitOptions[_killLimitIndex].ToString();
             }
         }
 
@@ -243,11 +274,17 @@ namespace MageArena.UI
             if (lobby == null || !lobby.IsSpawned || lobby.Players == null) return;
 
             int mins = Mathf.Max(1, lobby.MatchDurationSeconds.Value / 60);
-            _lobbyInfoText.text = $"Режим: Каждый сам за себя   |   Время: {mins} мин   |   До {lobby.KillLimit.Value} убийств   |   Игроки: {lobby.Players.Count}/{lobby.MaxPlayers.Value}";
+            bool isCtf = lobby.GameMode.Value == GameModeType.CaptureTheFlag;
+            string modeLabel = isCtf ? "Захват флага (CTF)" : "Каждый сам за себя";
+            string limitLabel = isCtf ? $"До {lobby.KillLimit.Value} флагов" : $"До {lobby.KillLimit.Value} убийств";
+            _lobbyInfoText.text = $"Режим: {modeLabel}   |   Время: {mins} мин   |   {limitLabel}   |   Игроки: {lobby.Players.Count}/{lobby.MaxPlayers.Value}";
             _lobbyAddressText.text = $"Адрес сервера (Radmin / LAN):  {lobby.HostIpDisplay.Value} : {lobby.HostPort.Value}";
+
+            if (_teamSelectBar != null) _teamSelectBar.SetActive(isCtf);
 
             ulong localId = NetworkManager.Singleton != null ? NetworkManager.Singleton.LocalClientId : ulong.MaxValue;
             bool localReady = false;
+            TeamId localTeam = TeamId.None;
 
             for (int i = 0; i < _rows.Count; i++)
             {
@@ -256,12 +293,27 @@ namespace MageArena.UI
                     var p = lobby.Players[i];
                     _rows[i].Root.SetActive(true);
                     bool isLocal = p.ClientId == localId;
-                    if (isLocal) localReady = p.IsReady;
+                    if (isLocal)
+                    {
+                        localReady = p.IsReady;
+                        localTeam = p.Team;
+                    }
 
-                    _rows[i].Bg.color = isLocal
-                        ? new Color(0.14f, 0.22f, 0.34f, 0.78f)
-                        : new Color(0.08f, 0.11f, 0.17f, 0.68f);
-                    _rows[i].NameText.text = isLocal ? $"{p.PlayerName} (Вы)" : p.PlayerName.ToString();
+                    if (isCtf)
+                    {
+                        _rows[i].Bg.color = p.Team == TeamId.Blue
+                            ? (isLocal ? new Color(0.14f, 0.28f, 0.52f, 0.88f) : new Color(0.10f, 0.19f, 0.36f, 0.76f))
+                            : (isLocal ? new Color(0.46f, 0.14f, 0.16f, 0.88f) : new Color(0.32f, 0.10f, 0.12f, 0.76f));
+                    }
+                    else
+                    {
+                        _rows[i].Bg.color = isLocal
+                            ? new Color(0.14f, 0.22f, 0.34f, 0.78f)
+                            : new Color(0.08f, 0.11f, 0.17f, 0.68f);
+                    }
+
+                    string teamTag = isCtf ? (p.Team == TeamId.Blue ? "[СИНИЕ] " : "[КРАСНЫЕ] ") : "";
+                    _rows[i].NameText.text = isLocal ? $"{teamTag}{p.PlayerName} (Вы)" : $"{teamTag}{p.PlayerName}";
                     _rows[i].RoleText.text = p.IsHost ? "[ХОСТ]" : "";
                     _rows[i].ReadyText.text = p.IsReady ? "ГОТОВ" : "НЕ ГОТОВ";
                     _rows[i].ReadyText.color = p.IsReady
@@ -272,6 +324,12 @@ namespace MageArena.UI
                 {
                     _rows[i].Root.SetActive(false);
                 }
+            }
+
+            if (isCtf && _joinRedTeamBtn != null && _joinBlueTeamBtn != null)
+            {
+                _joinRedTeamBtn.interactable = localTeam != TeamId.Red;
+                _joinBlueTeamBtn.interactable = localTeam != TeamId.Blue;
             }
 
             if (_readyButtonLabel != null)
@@ -316,11 +374,11 @@ namespace MageArena.UI
             _serverSelectCard.anchorMin = new Vector2(0.5f, 0.5f);
             _serverSelectCard.anchorMax = new Vector2(0.5f, 0.5f);
             _serverSelectCard.pivot = new Vector2(0.5f, 0.5f);
-            _serverSelectCard.sizeDelta = new Vector2(880f, 560f);
+            _serverSelectCard.sizeDelta = new Vector2(920f, 610f);
 
             var rootVlg = _serverSelectCard.gameObject.AddComponent<VerticalLayoutGroup>();
-            rootVlg.padding = new RectOffset(32, 32, 26, 24);
-            rootVlg.spacing = 14f;
+            rootVlg.padding = new RectOffset(32, 32, 24, 22);
+            rootVlg.spacing = 12f;
             rootVlg.childControlWidth = true;
             rootVlg.childControlHeight = false;
             rootVlg.childForceExpandWidth = true;
@@ -332,7 +390,7 @@ namespace MageArena.UI
             // Two columns: Left = Create Lobby, Right = Join by IP:Port
             var cols = new GameObject("Columns", typeof(RectTransform), typeof(HorizontalLayoutGroup));
             cols.transform.SetParent(_serverSelectCard, false);
-            cols.GetComponent<RectTransform>().sizeDelta = new Vector2(0f, 365f);
+            cols.GetComponent<RectTransform>().sizeDelta = new Vector2(0f, 415f);
             var hlg = cols.GetComponent<HorizontalLayoutGroup>();
             hlg.spacing = 24f;
             hlg.childControlWidth = true;
@@ -343,29 +401,49 @@ namespace MageArena.UI
             // --- LEFT COLUMN: CREATE LOBBY ---
             var hostBox = MenuUiFactory.CreatePanel(cols.transform, "HostColumn", new Color(0.08f, 0.11f, 0.17f, 0.72f), true);
             var hostVlg = hostBox.gameObject.AddComponent<VerticalLayoutGroup>();
-            hostVlg.padding = new RectOffset(20, 20, 16, 16);
-            hostVlg.spacing = 11f;
+            hostVlg.padding = new RectOffset(20, 20, 14, 14);
+            hostVlg.spacing = 10f;
             hostVlg.childControlWidth = true;
             hostVlg.childControlHeight = false;
             hostVlg.childForceExpandWidth = true;
 
             var hTitle = MenuUiFactory.CreateText(hostBox, "HTitle", "СОЗДАТЬ ЛОББИ", 20, MenuUiFactory.AccentGold, TextAnchor.MiddleLeft, FontStyle.Bold);
-            hTitle.rectTransform.sizeDelta = new Vector2(0f, 28f);
+            hTitle.rectTransform.sizeDelta = new Vector2(0f, 26f);
+
+            CreateStepperRow(hostBox, "Режим игры:", () => "Захват флага",
+                ToggleSelectedMode, ToggleSelectedMode,
+                out _modeValText, out _, valueWidth: 146f);
 
             CreateStepperRow(hostBox, "Время матча:", () => $"{DurationOptionsMin[_durationIndex]} мин",
                 () => { _durationIndex = (_durationIndex + DurationOptionsMin.Length - 1) % DurationOptionsMin.Length; _durationValText.text = $"{DurationOptionsMin[_durationIndex]} мин"; },
                 () => { _durationIndex = (_durationIndex + 1) % DurationOptionsMin.Length; _durationValText.text = $"{DurationOptionsMin[_durationIndex]} мин"; },
-                out _durationValText);
+                out _durationValText, out _);
 
-            CreateStepperRow(hostBox, "Убийств для победы:", () => $"{KillLimitOptions[_killLimitIndex]}",
-                () => { _killLimitIndex = (_killLimitIndex + KillLimitOptions.Length - 1) % KillLimitOptions.Length; _killLimitValText.text = $"{KillLimitOptions[_killLimitIndex]}"; },
-                () => { _killLimitIndex = (_killLimitIndex + 1) % KillLimitOptions.Length; _killLimitValText.text = $"{KillLimitOptions[_killLimitIndex]}"; },
-                out _killLimitValText);
+            CreateStepperRow(hostBox, "Флагов для победы:", () => $"{FlagLimitOptions[_flagLimitIndex]}",
+                () =>
+                {
+                    if (_selectedMode == GameModeType.CaptureTheFlag)
+                        _flagLimitIndex = (_flagLimitIndex + FlagLimitOptions.Length - 1) % FlagLimitOptions.Length;
+                    else
+                        _killLimitIndex = (_killLimitIndex + KillLimitOptions.Length - 1) % KillLimitOptions.Length;
+                    RefreshHostModeLabels();
+                },
+                () =>
+                {
+                    if (_selectedMode == GameModeType.CaptureTheFlag)
+                        _flagLimitIndex = (_flagLimitIndex + 1) % FlagLimitOptions.Length;
+                    else
+                        _killLimitIndex = (_killLimitIndex + 1) % KillLimitOptions.Length;
+                    RefreshHostModeLabels();
+                },
+                out _killLimitValText, out _scoreLimitLabelText);
 
             CreateStepperRow(hostBox, "Макс. игроков:", () => $"{_maxPlayers}",
                 () => { _maxPlayers = Mathf.Max(2, _maxPlayers - 1); _maxPlayersValText.text = $"{_maxPlayers}"; },
                 () => { _maxPlayers = Mathf.Min(6, _maxPlayers + 1); _maxPlayersValText.text = $"{_maxPlayers}"; },
-                out _maxPlayersValText);
+                out _maxPlayersValText, out _);
+
+            RefreshHostModeLabels();
 
             var hpLbl = MenuUiFactory.CreateText(hostBox, "HPortLbl", "Порт сервера (по умолчанию 7777):", 16, MenuUiFactory.TextMuted);
             hpLbl.rectTransform.sizeDelta = new Vector2(0f, 22f);
@@ -422,7 +500,7 @@ namespace MageArena.UI
             closeBtn.onClick.AddListener(CloseAll);
         }
 
-        private void CreateStepperRow(Transform parent, string label, System.Func<string> getVal, System.Action onDec, System.Action onInc, out Text valText)
+        private void CreateStepperRow(Transform parent, string label, System.Func<string> getVal, System.Action onDec, System.Action onInc, out Text valText, out Text lblText, float valueWidth = 92f)
         {
             var row = new GameObject("StepRow", typeof(RectTransform), typeof(HorizontalLayoutGroup));
             row.transform.SetParent(parent, false);
@@ -433,19 +511,19 @@ namespace MageArena.UI
             hlg.childControlHeight = true;
             hlg.childForceExpandWidth = false;
 
-            var lbl = MenuUiFactory.CreateText(row.transform, "Label", label, 17, MenuUiFactory.TextPrimary);
-            var lLe = lbl.gameObject.AddComponent<LayoutElement>();
+            lblText = MenuUiFactory.CreateText(row.transform, "Label", label, 16, MenuUiFactory.TextPrimary);
+            var lLe = lblText.gameObject.AddComponent<LayoutElement>();
             lLe.flexibleWidth = 1f;
 
-            var decBtn = MenuUiFactory.CreateCompactButton(row.transform, "Dec", "−", false);
-            decBtn.gameObject.AddComponent<LayoutElement>().preferredWidth = 40f;
+            var decBtn = MenuUiFactory.CreateCompactButton(row.transform, "Dec", "◄", false);
+            decBtn.gameObject.AddComponent<LayoutElement>().preferredWidth = 36f;
             decBtn.onClick.AddListener(() => onDec());
 
-            valText = MenuUiFactory.CreateText(row.transform, "Value", getVal(), 18, MenuUiFactory.AccentGold, TextAnchor.MiddleCenter, FontStyle.Bold);
-            valText.gameObject.AddComponent<LayoutElement>().preferredWidth = 82f;
+            valText = MenuUiFactory.CreateText(row.transform, "Value", getVal(), 16, MenuUiFactory.AccentGold, TextAnchor.MiddleCenter, FontStyle.Bold);
+            valText.gameObject.AddComponent<LayoutElement>().preferredWidth = valueWidth;
 
-            var incBtn = MenuUiFactory.CreateCompactButton(row.transform, "Inc", "+", false);
-            incBtn.gameObject.AddComponent<LayoutElement>().preferredWidth = 40f;
+            var incBtn = MenuUiFactory.CreateCompactButton(row.transform, "Inc", "►", false);
+            incBtn.gameObject.AddComponent<LayoutElement>().preferredWidth = 36f;
             incBtn.onClick.AddListener(() => onInc());
         }
 
@@ -455,23 +533,51 @@ namespace MageArena.UI
             _lobbyCard.anchorMin = new Vector2(0.5f, 0.5f);
             _lobbyCard.anchorMax = new Vector2(0.5f, 0.5f);
             _lobbyCard.pivot = new Vector2(0.5f, 0.5f);
-            _lobbyCard.sizeDelta = new Vector2(780f, 580f);
+            _lobbyCard.sizeDelta = new Vector2(820f, 630f);
 
             var vlg = _lobbyCard.gameObject.AddComponent<VerticalLayoutGroup>();
-            vlg.padding = new RectOffset(32, 32, 24, 24);
-            vlg.spacing = 12f;
+            vlg.padding = new RectOffset(32, 32, 22, 22);
+            vlg.spacing = 10f;
             vlg.childControlWidth = true;
             vlg.childControlHeight = false;
             vlg.childForceExpandWidth = true;
 
             var title = MenuUiFactory.CreateText(_lobbyCard, "Title", "ЛОББИ МАТЧА", 28, MenuUiFactory.AccentGold, TextAnchor.MiddleLeft, FontStyle.Bold);
-            title.rectTransform.sizeDelta = new Vector2(0f, 36f);
+            title.rectTransform.sizeDelta = new Vector2(0f, 34f);
 
-            _lobbyInfoText = MenuUiFactory.CreateText(_lobbyCard, "Info", "Режим: Каждый сам за себя", 17, MenuUiFactory.TextPrimary);
-            _lobbyInfoText.rectTransform.sizeDelta = new Vector2(0f, 24f);
+            _lobbyInfoText = MenuUiFactory.CreateText(_lobbyCard, "Info", "Режим: Захват флага", 16, MenuUiFactory.TextPrimary);
+            _lobbyInfoText.rectTransform.sizeDelta = new Vector2(0f, 22f);
 
             _lobbyAddressText = MenuUiFactory.CreateText(_lobbyCard, "Addr", "Адрес сервера: 127.0.0.1 : 7777", 16, MenuUiFactory.AccentArcane, TextAnchor.MiddleLeft, FontStyle.Bold);
-            _lobbyAddressText.rectTransform.sizeDelta = new Vector2(0f, 24f);
+            _lobbyAddressText.rectTransform.sizeDelta = new Vector2(0f, 22f);
+
+            // Team Selector Bar (visible only in Capture The Flag mode!)
+            var teamBar = new GameObject("TeamSelectBar", typeof(RectTransform), typeof(HorizontalLayoutGroup));
+            teamBar.transform.SetParent(_lobbyCard, false);
+            teamBar.GetComponent<RectTransform>().sizeDelta = new Vector2(0f, 44f);
+            var tHlg = teamBar.GetComponent<HorizontalLayoutGroup>();
+            tHlg.spacing = 12f;
+            tHlg.childControlWidth = true;
+            tHlg.childControlHeight = true;
+            tHlg.childForceExpandWidth = false;
+
+            var teamLbl = MenuUiFactory.CreateText(teamBar.transform, "TeamLbl", "Выберите сторону:", 17, MenuUiFactory.TextPrimary, TextAnchor.MiddleLeft, FontStyle.Bold);
+            teamLbl.gameObject.AddComponent<LayoutElement>().preferredWidth = 175f;
+
+            _joinRedTeamBtn = MenuUiFactory.CreateCompactButton(teamBar.transform, "JoinRedBtn", "КРАСНАЯ КОМАНДА", primary: false);
+            _joinRedTeamBtn.gameObject.AddComponent<LayoutElement>().flexibleWidth = 1f;
+            var redImg = _joinRedTeamBtn.GetComponent<Image>();
+            if (redImg != null) redImg.color = new Color(0.62f, 0.14f, 0.16f, 0.92f);
+            _joinRedTeamBtn.onClick.AddListener(() => LobbyAndMatchManager.Instance?.SelectTeamServerRpc(TeamId.Red));
+
+            _joinBlueTeamBtn = MenuUiFactory.CreateCompactButton(teamBar.transform, "JoinBlueBtn", "СИНЯЯ КОМАНДА", primary: false);
+            _joinBlueTeamBtn.gameObject.AddComponent<LayoutElement>().flexibleWidth = 1f;
+            var blueImg = _joinBlueTeamBtn.GetComponent<Image>();
+            if (blueImg != null) blueImg.color = new Color(0.14f, 0.34f, 0.72f, 0.92f);
+            _joinBlueTeamBtn.onClick.AddListener(() => LobbyAndMatchManager.Instance?.SelectTeamServerRpc(TeamId.Blue));
+
+            _teamSelectBar = teamBar;
+            _teamSelectBar.SetActive(false);
 
             MenuUiFactory.CreateDivider(_lobbyCard, "Div", new Color(MenuUiFactory.AccentGold.r, MenuUiFactory.AccentGold.g, MenuUiFactory.AccentGold.b, 0.35f), 2f);
 

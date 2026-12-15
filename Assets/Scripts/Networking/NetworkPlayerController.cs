@@ -38,13 +38,40 @@ namespace MageArena.Multiplayer
         public readonly NetworkVariable<byte> NetAnimFlags = new NetworkVariable<byte>(
             1, NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Owner);
 
-        // Server-authoritative combat & life state
+        // Server-authoritative combat, life, team & CTF flag state
         public readonly NetworkVariable<float> NetHp = new NetworkVariable<float>(
             100f, NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Server);
         public readonly NetworkVariable<bool> IsDead = new NetworkVariable<bool>(
             false, NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Server);
         public readonly NetworkVariable<float> RespawnCountdown = new NetworkVariable<float>(
             0f, NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Server);
+        public readonly NetworkVariable<byte> NetTeam = new NetworkVariable<byte>(
+            0, NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Server);
+        public readonly NetworkVariable<byte> NetCarriedFlagTeam = new NetworkVariable<byte>(
+            0, NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Server);
+
+        public TeamId Team => (TeamId)NetTeam.Value;
+        public byte CarriedFlagTeam => NetCarriedFlagTeam.Value;
+
+        public void SetTeamServer(TeamId team)
+        {
+            if (IsServer) NetTeam.Value = (byte)team;
+        }
+
+        public void SetCarriedFlagServer(byte flagTeam)
+        {
+            if (IsServer) NetCarriedFlagTeam.Value = flagTeam;
+        }
+
+        public void ClampRespawnTimerServer(float maxSeconds)
+        {
+            if (!IsServer || !IsDead.Value) return;
+            if (_serverRespawnTimer > maxSeconds)
+            {
+                _serverRespawnTimer = maxSeconds;
+                RespawnCountdown.Value = maxSeconds;
+            }
+        }
 
         private CharacterController _cc;
         private float _serverLastHp = 100f;
@@ -81,6 +108,8 @@ namespace MageArena.Multiplayer
 
             NetHp.OnValueChanged += HandleNetHpChanged;
             IsDead.OnValueChanged += HandleIsDeadChanged;
+            NetTeam.OnValueChanged += HandleNetTeamChanged;
+            NetCarriedFlagTeam.OnValueChanged += HandleCarriedFlagChanged;
 
             if (IsOwner)
             {
@@ -90,12 +119,17 @@ namespace MageArena.Multiplayer
             {
                 ConfigureRemoteProxy();
             }
+
+            ApplyTeamRobeVisual((TeamId)NetTeam.Value);
+            ApplyCarriedFlagVisual(NetCarriedFlagTeam.Value);
         }
 
         public override void OnNetworkDespawn()
         {
             NetHp.OnValueChanged -= HandleNetHpChanged;
             IsDead.OnValueChanged -= HandleIsDeadChanged;
+            NetTeam.OnValueChanged -= HandleNetTeamChanged;
+            NetCarriedFlagTeam.OnValueChanged -= HandleCarriedFlagChanged;
 
             if (spellCaster != null)
             {
@@ -309,8 +343,18 @@ namespace MageArena.Multiplayer
             if (curHp <= 0f)
             {
                 IsDead.Value = true;
-                _serverRespawnTimer = 3.0f;
-                RespawnCountdown.Value = 3.0f;
+                if (NetCarriedFlagTeam.Value != 0)
+                {
+                    CtfFlagManager.Instance?.DropFlagOnDeathServer(OwnerClientId, transform.position);
+                    NetCarriedFlagTeam.Value = 0;
+                }
+
+                float respawnSec = LobbyAndMatchManager.Instance != null
+                    ? LobbyAndMatchManager.Instance.ComputeRespawnDurationServer(OwnerClientId)
+                    : CtfRespawnCalculator.BaseRespawnSeconds;
+
+                _serverRespawnTimer = respawnSec;
+                RespawnCountdown.Value = respawnSec;
                 ulong killer = combatTarget.LastAttackerClientId != ulong.MaxValue
                     ? combatTarget.LastAttackerClientId
                     : OwnerClientId;
@@ -355,7 +399,36 @@ namespace MageArena.Multiplayer
                     combatTarget.Model.ResetHealth();
                     combatTarget.Model.RemoveAllDebuffs();
                 }
+                if (spellCaster != null)
+                {
+                    spellCaster.ResetCharges();
+                }
             }
+        }
+
+        private void HandleNetTeamChanged(byte _, byte newTeam)
+        {
+            ApplyTeamRobeVisual((TeamId)newTeam);
+        }
+
+        private void HandleCarriedFlagChanged(byte _, byte newFlagTeam)
+        {
+            ApplyCarriedFlagVisual(newFlagTeam);
+        }
+
+        private void ApplyTeamRobeVisual(TeamId team)
+        {
+            bool isBlue = team == TeamId.Blue;
+            if (visualSync != null) visualSync.SetTeamRobeBlue(isBlue);
+            if (fpsArms != null) fpsArms.SetTeamRobeBlue(isBlue);
+        }
+
+        private void ApplyCarriedFlagVisual(byte flagTeam)
+        {
+            bool carrying = flagTeam != 0;
+            if (spellCaster != null) spellCaster.IsCarryingFlag = carrying;
+            if (visualSync != null) visualSync.SetCarryingFlag(carrying, flagTeam);
+            if (fpsArms != null) fpsArms.SetCarryingFlag(carrying, flagTeam);
         }
 
         private void HandleNetHpChanged(float _, float newHp)
@@ -488,6 +561,12 @@ namespace MageArena.Multiplayer
             if (_nameplateText != null && LobbyAndMatchManager.Instance != null && LobbyAndMatchManager.Instance.TryGetPlayer(OwnerClientId, out var pd))
             {
                 _nameplateText.text = pd.PlayerName.ToString();
+                if (LobbyAndMatchManager.Instance.GameMode.Value == GameModeType.CaptureTheFlag)
+                {
+                    _nameplateText.color = pd.Team == TeamId.Blue
+                        ? new Color(0.45f, 0.74f, 1.0f, 1f)
+                        : new Color(1.0f, 0.45f, 0.42f, 1f);
+                }
             }
 
             if (_nameplateHpFill != null)
@@ -495,6 +574,8 @@ namespace MageArena.Multiplayer
                 float maxHp = combatTarget != null && combatTarget.Model != null ? Mathf.Max(1f, combatTarget.Model.MaxHp) : 100f;
                 float pct = Mathf.Clamp01(NetHp.Value / maxHp);
                 _nameplateHpFill.rectTransform.anchorMax = new Vector2(pct, 1f);
+                if (Team == TeamId.Blue) _nameplateHpFill.color = new Color(0.24f, 0.56f, 0.98f, 1f);
+                else _nameplateHpFill.color = new Color(0.90f, 0.25f, 0.25f, 1f);
             }
         }
     }

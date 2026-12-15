@@ -10,7 +10,7 @@ namespace MageArena.Magic
     /// - At most 1 primary elemental status (Wet, Burning, Electrified) at a time.
     /// - Scald (from 113 Boiling Water) is separate and controlled by config.scaldExtinguishableByWater.
     /// - Slows do not stack: only the strongest active slow applies, and weaker slows never extend stronger ones.
-    /// - Self-damage never kills (floors at config.selfDamageMinHpFloor = 1 HP).
+    /// - Self-damage can kill the player when config.selfDamageMinHpFloor is 0.
     /// </summary>
     public class ElementalStatusModel
     {
@@ -312,7 +312,7 @@ namespace MageArena.Magic
         {
             if (amount <= 0f || IsInvulnerable) return 0f;
 
-            float minFloor = isSelfDamage ? (cfg != null ? cfg.selfDamageMinHpFloor : 1f) : 0f;
+            float minFloor = isSelfDamage ? (cfg != null ? cfg.selfDamageMinHpFloor : 0f) : 0f;
 
             if (IsImmortal)
             {

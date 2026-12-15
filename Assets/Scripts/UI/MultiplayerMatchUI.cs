@@ -8,19 +8,27 @@ using MageArena.Multiplayer;
 namespace MageArena.UI
 {
     /// <summary>
-    /// In-match multiplayer UI overlay (active only when in a networked session):
-    /// - Top-center FFA match timer + kill limit leader banner
-    /// - Respawn countdown banner when local player is dead
-    /// - Hold TAB scoreboard: Player Name (with [ХОСТ]), K / D / A, and Ping (ms)
-    /// - Match Over screen with winner announcement, final K/D/A table, and return button
+    /// In-match HUD overlay for BOTH FFA and Capture The Flag (multiplayer + offline solo CTF testing):
+    /// - Top-center match timer + FFA leader OR CTF Red vs Blue flag score & live flag status badges
+    /// - [F] Flag interaction prompt & CTF event announcements
+    /// - Respawn countdown banner when local player is dead (shows exact CTF escalating/reset timer!)
+    /// - Hold TAB scoreboard: Player Name (with team color & [ХОСТ]), K / D / A, and Ping (ms)
+    /// - Match Over screen with winner announcement, final table, and return button
     /// </summary>
     public class MultiplayerMatchUI : MonoBehaviour
     {
         private Canvas _canvas;
         private Text _timerText;
         private Text _leaderText;
+        private Text _sbTitleText;
+
         private GameObject _respawnBanner;
         private Text _respawnText;
+
+        private GameObject _ctfPromptBanner;
+        private Text _ctfPromptText;
+        private GameObject _ctfAnnouncementBanner;
+        private Text _ctfAnnouncementText;
 
         private RectTransform _scoreboardPanel;
         private readonly List<ScoreRow> _scoreRows = new List<ScoreRow>();
@@ -31,6 +39,7 @@ namespace MageArena.UI
 
         private readonly List<NetworkPlayerData> _sortedBuffer = new List<NetworkPlayerData>(8);
         private float _refreshTimer;
+        private bool _isNetworkSession;
 
         private struct ScoreRow
         {
@@ -45,7 +54,9 @@ namespace MageArena.UI
 
         private void Awake()
         {
-            if (NetworkManager.Singleton == null || !NetworkManager.Singleton.IsListening)
+            _isNetworkSession = NetworkManager.Singleton != null && NetworkManager.Singleton.IsListening;
+            bool hasCtf = FindAnyObjectByType<CtfFlagManager>() != null;
+            if (!_isNetworkSession && !hasCtf)
             {
                 enabled = false;
                 return;
@@ -57,15 +68,41 @@ namespace MageArena.UI
 
         private void Update()
         {
-            var lobby = LobbyAndMatchManager.Instance;
-            if (lobby == null || !lobby.IsSpawned) return;
+            var ctf = CtfFlagManager.Instance;
+            UpdateCtfPromptsAndAnnouncements(ctf);
 
+            var lobby = LobbyAndMatchManager.Instance;
+            if (!_isNetworkSession || lobby == null || !lobby.IsSpawned)
+            {
+                // Solo CTF HUD mode
+                if (ctf != null)
+                {
+                    if (_timerText != null)
+                    {
+                        _timerText.text = $"КРАСНЫЕ  {ctf.SoloRedScore}  —  {ctf.SoloBlueScore}  СИНИЕ";
+                    }
+                    if (_leaderText != null)
+                    {
+                        _leaderText.text = $"Красный: {FormatFlagState(ctf.RedState)}   |   Синий: {FormatFlagState(ctf.BlueState)}   |   [F] Флаг";
+                    }
+                }
+                return;
+            }
+
+            bool isCtf = lobby.GameMode.Value == GameModeType.CaptureTheFlag;
             bool isMatchOver = lobby.Phase.Value == MatchPhase.MatchOver;
             bool tabHeld = Keyboard.current != null && Keyboard.current.tabKey.isPressed;
 
             if (_scoreboardPanel != null)
             {
                 _scoreboardPanel.gameObject.SetActive(tabHeld || isMatchOver);
+            }
+
+            if (_sbTitleText != null)
+            {
+                _sbTitleText.text = isCtf
+                    ? $"ЗАХВАТ ФЛАГА  —  КРАСНЫЕ {lobby.RedScore.Value} : {lobby.BlueScore.Value} СИНИЕ"
+                    : "ТАБЛИЦА ИГРОКОВ  —  КАЖДЫЙ САМ ЗА СЕБЯ";
             }
 
             if (_matchOverRoot != null && _matchOverRoot.activeSelf != isMatchOver)
@@ -76,15 +113,27 @@ namespace MageArena.UI
                     Cursor.lockState = CursorLockMode.None;
                     Cursor.visible = true;
                     _winnerText.text = $"ПОБЕДИТЕЛЬ: {lobby.WinnerName.Value}";
-                    _matchOverSubText.text = $"Матч завершён  |  Лимит убийств: {lobby.KillLimit.Value}";
+                    _matchOverSubText.text = isCtf
+                        ? $"Матч завершён  |  Счёт: Красные {lobby.RedScore.Value} : {lobby.BlueScore.Value} Синие (до {lobby.KillLimit.Value})"
+                        : $"Матч завершён  |  Лимит убийств: {lobby.KillLimit.Value}";
                 }
             }
 
-            // Update match timer
+            // Update top match timer / CTF score
             float rem = Mathf.Max(0f, lobby.MatchTimeRemaining.Value);
             int mins = Mathf.FloorToInt(rem / 60f);
             int secs = Mathf.FloorToInt(rem % 60f);
-            if (_timerText != null) _timerText.text = $"{mins:00}:{secs:00}";
+            if (_timerText != null)
+            {
+                _timerText.text = isCtf
+                    ? $"КРАСНЫЕ {lobby.RedScore.Value}   •   {mins:00}:{secs:00}   •   {lobby.BlueScore.Value} СИНИЕ"
+                    : $"{mins:00}:{secs:00}";
+            }
+
+            if (isCtf && _leaderText != null && ctf != null)
+            {
+                _leaderText.text = $"Красный: {FormatFlagState(ctf.RedState)}   |   Синий: {FormatFlagState(ctf.BlueState)}   |   До {lobby.KillLimit.Value} фл.   |   [TAB] Счёт";
+            }
 
             // Respawn banner for local player
             UpdateLocalRespawnBanner();
@@ -94,7 +143,38 @@ namespace MageArena.UI
             if (_refreshTimer >= 0.25f || tabHeld || isMatchOver)
             {
                 _refreshTimer = 0f;
-                RefreshScoreboard(lobby);
+                RefreshScoreboard(lobby, isCtf);
+            }
+        }
+
+        private void UpdateCtfPromptsAndAnnouncements(CtfFlagManager ctf)
+        {
+            if (_ctfPromptBanner != null)
+            {
+                bool showPrompt = ctf != null && !string.IsNullOrEmpty(ctf.CurrentPromptText);
+                _ctfPromptBanner.SetActive(showPrompt);
+                if (showPrompt && _ctfPromptText != null) _ctfPromptText.text = ctf.CurrentPromptText;
+            }
+
+            if (_ctfAnnouncementBanner != null)
+            {
+                bool showAnn = ctf != null && !string.IsNullOrEmpty(ctf.LastAnnouncement) && ctf.AnnouncementTimer > 0f;
+                _ctfAnnouncementBanner.SetActive(showAnn);
+                if (showAnn && _ctfAnnouncementText != null)
+                {
+                    _ctfAnnouncementText.text = ctf.LastAnnouncement;
+                    _ctfAnnouncementText.color = ctf.LastAnnouncementColor;
+                }
+            }
+        }
+
+        private static string FormatFlagState(FlagState st)
+        {
+            switch (st)
+            {
+                case FlagState.Carried: return "УКРАДЕН!";
+                case FlagState.Dropped: return "Сброшен";
+                default: return "На базе";
             }
         }
 
@@ -110,11 +190,11 @@ namespace MageArena.UI
             if (show && _respawnText != null)
             {
                 int sec = Mathf.CeilToInt(netPlayer.RespawnCountdown.Value);
-                _respawnText.text = $"ВЫ ПОГИБЛИ  —  ВОЗРОЖДЕНИЕ ЧЕРЕЗ {Mathf.Max(1, sec)}...";
+                _respawnText.text = $"ВЫ ПОГИБЛИ  —  ВОЗРОЖДЕНИЕ ЧЕРЕЗ {Mathf.Max(1, sec)} С...";
             }
         }
 
-        private void RefreshScoreboard(LobbyAndMatchManager lobby)
+        private void RefreshScoreboard(LobbyAndMatchManager lobby, bool isCtf)
         {
             if (lobby.Players == null) return;
             _sortedBuffer.Clear();
@@ -124,6 +204,11 @@ namespace MageArena.UI
             }
             _sortedBuffer.Sort((a, b) =>
             {
+                if (isCtf)
+                {
+                    int t = ((byte)a.Team).CompareTo((byte)b.Team);
+                    if (t != 0) return t;
+                }
                 int k = b.Kills.CompareTo(a.Kills);
                 if (k != 0) return k;
                 int d = a.Deaths.CompareTo(b.Deaths);
@@ -131,7 +216,7 @@ namespace MageArena.UI
                 return b.Assists.CompareTo(a.Assists);
             });
 
-            if (_leaderText != null && _sortedBuffer.Count > 0)
+            if (!isCtf && _leaderText != null && _sortedBuffer.Count > 0)
             {
                 var top = _sortedBuffer[0];
                 _leaderText.text = $"Лидер: {top.PlayerName} ({top.Kills} / {lobby.KillLimit.Value})   |   [TAB] Счёт";
@@ -145,12 +230,23 @@ namespace MageArena.UI
                     var p = _sortedBuffer[i];
                     _scoreRows[i].Root.SetActive(true);
                     bool isLocal = p.ClientId == localId;
-                    _scoreRows[i].Bg.color = isLocal
-                        ? new Color(0.16f, 0.25f, 0.38f, 0.85f)
-                        : new Color(0.08f, 0.11f, 0.17f, 0.72f);
 
+                    if (isCtf)
+                    {
+                        _scoreRows[i].Bg.color = p.Team == TeamId.Blue
+                            ? (isLocal ? new Color(0.15f, 0.30f, 0.56f, 0.90f) : new Color(0.10f, 0.20f, 0.38f, 0.78f))
+                            : (isLocal ? new Color(0.50f, 0.15f, 0.17f, 0.90f) : new Color(0.34f, 0.11f, 0.13f, 0.78f));
+                    }
+                    else
+                    {
+                        _scoreRows[i].Bg.color = isLocal
+                            ? new Color(0.16f, 0.25f, 0.38f, 0.85f)
+                            : new Color(0.08f, 0.11f, 0.17f, 0.72f);
+                    }
+
+                    string teamTag = isCtf ? (p.Team == TeamId.Blue ? "[СИНИЕ] " : "[КРАСНЫЕ] ") : "";
                     string hostTag = p.IsHost ? " [ХОСТ]" : "";
-                    _scoreRows[i].NameText.text = $"{p.PlayerName}{hostTag}";
+                    _scoreRows[i].NameText.text = $"{teamTag}{p.PlayerName}{hostTag}";
                     _scoreRows[i].KillsText.text = p.Kills.ToString();
                     _scoreRows[i].DeathsText.text = p.Deaths.ToString();
                     _scoreRows[i].AssistsText.text = p.Assists.ToString();
@@ -170,13 +266,13 @@ namespace MageArena.UI
         {
             _canvas = MenuUiFactory.CreateOverlayCanvas("MultiplayerMatchCanvas", 60);
 
-            // --- TOP-CENTER MATCH TIMER & LEADER BAR ---
-            var topBar = MenuUiFactory.CreatePanel(_canvas.transform, "TopMatchBar", new Color(0.05f, 0.07f, 0.11f, 0.76f), true);
+            // --- TOP-CENTER MATCH TIMER / CTF SCORE BAR ---
+            var topBar = MenuUiFactory.CreatePanel(_canvas.transform, "TopMatchBar", new Color(0.05f, 0.07f, 0.11f, 0.78f), true);
             topBar.anchorMin = new Vector2(0.5f, 1f);
             topBar.anchorMax = new Vector2(0.5f, 1f);
             topBar.pivot = new Vector2(0.5f, 1f);
             topBar.anchoredPosition = new Vector2(0f, -14f);
-            topBar.sizeDelta = new Vector2(460f, 64f);
+            topBar.sizeDelta = new Vector2(580f, 66f);
 
             var topVlg = topBar.gameObject.AddComponent<VerticalLayoutGroup>();
             topVlg.padding = new RectOffset(14, 14, 6, 6);
@@ -185,11 +281,37 @@ namespace MageArena.UI
             topVlg.childControlWidth = true;
             topVlg.childControlHeight = false;
 
-            _timerText = MenuUiFactory.CreateText(topBar, "Timer", "05:00", 26, MenuUiFactory.AccentGold, TextAnchor.MiddleCenter, FontStyle.Bold);
+            _timerText = MenuUiFactory.CreateText(topBar, "Timer", "05:00", 24, MenuUiFactory.AccentGold, TextAnchor.MiddleCenter, FontStyle.Bold);
             _timerText.rectTransform.sizeDelta = new Vector2(0f, 30f);
 
-            _leaderText = MenuUiFactory.CreateText(topBar, "Leader", "Каждый сам за себя  |  [TAB] Счёт", 14, MenuUiFactory.TextMuted, TextAnchor.MiddleCenter);
+            _leaderText = MenuUiFactory.CreateText(topBar, "Leader", "Захват флага  |  [TAB] Счёт", 14, MenuUiFactory.TextMuted, TextAnchor.MiddleCenter);
             _leaderText.rectTransform.sizeDelta = new Vector2(0f, 20f);
+
+            // --- CTF EVENT ANNOUNCEMENT BANNER ---
+            var annPanel = MenuUiFactory.CreatePanel(_canvas.transform, "CtfAnnouncementBanner", new Color(0.05f, 0.07f, 0.11f, 0.80f), true);
+            annPanel.anchorMin = new Vector2(0.5f, 1f);
+            annPanel.anchorMax = new Vector2(0.5f, 1f);
+            annPanel.pivot = new Vector2(0.5f, 1f);
+            annPanel.anchoredPosition = new Vector2(0f, -92f);
+            annPanel.sizeDelta = new Vector2(640f, 44f);
+            _ctfAnnouncementText = MenuUiFactory.CreateText(annPanel, "AnnText", "", 19, MenuUiFactory.AccentGold, TextAnchor.MiddleCenter, FontStyle.Bold);
+            _ctfAnnouncementText.rectTransform.anchorMin = Vector2.zero;
+            _ctfAnnouncementText.rectTransform.anchorMax = Vector2.one;
+            _ctfAnnouncementBanner = annPanel.gameObject;
+            _ctfAnnouncementBanner.SetActive(false);
+
+            // --- CTF [F] INTERACTION PROMPT ---
+            var promptPanel = MenuUiFactory.CreatePanel(_canvas.transform, "CtfPromptBanner", new Color(0.06f, 0.09f, 0.14f, 0.82f), true);
+            promptPanel.anchorMin = new Vector2(0.5f, 0.5f);
+            promptPanel.anchorMax = new Vector2(0.5f, 0.5f);
+            promptPanel.pivot = new Vector2(0.5f, 0.5f);
+            promptPanel.anchoredPosition = new Vector2(0f, -110f);
+            promptPanel.sizeDelta = new Vector2(460f, 44f);
+            _ctfPromptText = MenuUiFactory.CreateText(promptPanel, "PromptText", "[F] Взять флаг", 18, new Color(1f, 0.90f, 0.45f, 1f), TextAnchor.MiddleCenter, FontStyle.Bold);
+            _ctfPromptText.rectTransform.anchorMin = Vector2.zero;
+            _ctfPromptText.rectTransform.anchorMax = Vector2.one;
+            _ctfPromptBanner = promptPanel.gameObject;
+            _ctfPromptBanner.SetActive(false);
 
             // --- RESPAWN BANNER ---
             var respPanel = MenuUiFactory.CreatePanel(_canvas.transform, "RespawnBanner", new Color(0.28f, 0.06f, 0.08f, 0.84f), true);
@@ -197,7 +319,7 @@ namespace MageArena.UI
             respPanel.anchorMax = new Vector2(0.5f, 0.5f);
             respPanel.pivot = new Vector2(0.5f, 0.5f);
             respPanel.anchoredPosition = new Vector2(0f, 95f);
-            respPanel.sizeDelta = new Vector2(560f, 62f);
+            respPanel.sizeDelta = new Vector2(580f, 62f);
             _respawnText = MenuUiFactory.CreateText(respPanel, "RespawnText", "ВЫ ПОГИБЛИ", 24, Color.white, TextAnchor.MiddleCenter, FontStyle.Bold);
             _respawnText.rectTransform.anchorMin = Vector2.zero;
             _respawnText.rectTransform.anchorMax = Vector2.one;
@@ -218,9 +340,9 @@ namespace MageArena.UI
             winBanner.anchorMax = new Vector2(0.5f, 0.5f);
             winBanner.pivot = new Vector2(0.5f, 0.5f);
             winBanner.anchoredPosition = new Vector2(0f, 265f);
-            winBanner.sizeDelta = new Vector2(680f, 92f);
+            winBanner.sizeDelta = new Vector2(720f, 92f);
 
-            _winnerText = MenuUiFactory.CreateText(winBanner, "Winner", "ПОБЕДИТЕЛЬ", 32, MenuUiFactory.AccentGold, TextAnchor.UpperCenter, FontStyle.Bold);
+            _winnerText = MenuUiFactory.CreateText(winBanner, "Winner", "ПОБЕДИТЕЛЬ", 30, MenuUiFactory.AccentGold, TextAnchor.UpperCenter, FontStyle.Bold);
             _winnerText.rectTransform.anchorMin = new Vector2(0f, 0.42f);
             _winnerText.rectTransform.anchorMax = new Vector2(1f, 0.95f);
 
@@ -243,7 +365,7 @@ namespace MageArena.UI
             _scoreboardPanel.anchorMin = new Vector2(0.5f, 0.5f);
             _scoreboardPanel.anchorMax = new Vector2(0.5f, 0.5f);
             _scoreboardPanel.pivot = new Vector2(0.5f, 0.5f);
-            _scoreboardPanel.sizeDelta = new Vector2(740f, 390f);
+            _scoreboardPanel.sizeDelta = new Vector2(760f, 395f);
 
             var sbVlg = _scoreboardPanel.gameObject.AddComponent<VerticalLayoutGroup>();
             sbVlg.padding = new RectOffset(24, 24, 18, 18);
@@ -252,11 +374,11 @@ namespace MageArena.UI
             sbVlg.childControlHeight = false;
             sbVlg.childForceExpandWidth = true;
 
-            var sbTitle = MenuUiFactory.CreateText(_scoreboardPanel, "SbTitle", "ТАБЛИЦА ИГРОКОВ  —  КАЖДЫЙ САМ ЗА СЕБЯ", 22, MenuUiFactory.AccentGold, TextAnchor.MiddleCenter, FontStyle.Bold);
-            sbTitle.rectTransform.sizeDelta = new Vector2(0f, 32f);
+            _sbTitleText = MenuUiFactory.CreateText(_scoreboardPanel, "SbTitle", "ТАБЛИЦА ИГРОКОВ", 21, MenuUiFactory.AccentGold, TextAnchor.MiddleCenter, FontStyle.Bold);
+            _sbTitleText.rectTransform.sizeDelta = new Vector2(0f, 32f);
 
             // Header row
-            var hdr = CreateScoreboardRowLayout(_scoreboardPanel, "Header", new Color(0.10f, 0.14f, 0.22f, 0.90f), 34f,
+            CreateScoreboardRowLayout(_scoreboardPanel, "Header", new Color(0.10f, 0.14f, 0.22f, 0.90f), 34f,
                 out var hName, out var hK, out var hD, out var hA, out var hPing);
             hName.text = "НИКНЕЙМ"; hName.color = MenuUiFactory.TextMuted;
             hK.text = "K"; hK.color = MenuUiFactory.AccentGold;

@@ -25,6 +25,7 @@ namespace MageArena.Multiplayer
         [SerializeField] private GameObject lobbyManagerPrefab;
         [SerializeField] private GameObject networkPlayerPrefab;
 
+        private GameModeType _pendingMode = GameModeType.FreeForAll;
         private int _pendingDurationSec = 300;
         private int _pendingKillLimit = 15;
         private int _pendingMaxPlayers = 6;
@@ -66,7 +67,7 @@ namespace MageArena.Multiplayer
             if (Instance == this) Instance = null;
         }
 
-        public bool StartHostLobby(int durationMinutes, int killLimit, int maxPlayers, ushort port)
+        public bool StartHostLobby(int durationMinutes, int scoreLimit, int maxPlayers, ushort port, GameModeType mode = GameModeType.FreeForAll)
         {
             var nm = NetworkManager.Singleton;
             if (nm == null)
@@ -77,8 +78,9 @@ namespace MageArena.Multiplayer
 
             if (nm.IsListening) nm.Shutdown();
 
+            _pendingMode = mode;
             _pendingDurationSec = Mathf.Clamp(durationMinutes, 1, 30) * 60;
-            _pendingKillLimit = Mathf.Clamp(killLimit, 1, 100);
+            _pendingKillLimit = mode == GameModeType.CaptureTheFlag ? Mathf.Clamp(scoreLimit, 1, 20) : Mathf.Clamp(scoreLimit, 1, 100);
             _pendingMaxPlayers = Mathf.Clamp(maxPlayers, 2, 6);
             _pendingPort = port < 1024 ? (ushort)7777 : port;
             GameSettings.LastPort = _pendingPort;
@@ -108,7 +110,7 @@ namespace MageArena.Multiplayer
                 var lobby = lobbyGo.GetComponent<LobbyAndMatchManager>();
                 lobby.SetNetworkPlayerPrefab(networkPlayerPrefab);
                 lobbyGo.GetComponent<NetworkObject>().Spawn();
-                lobby.ConfigureLobbyOnServer(_pendingDurationSec, _pendingKillLimit, _pendingMaxPlayers, GetBestHostIp(), _pendingPort);
+                lobby.ConfigureLobbyOnServer(_pendingMode, _pendingDurationSec, _pendingKillLimit, _pendingMaxPlayers, GetBestHostIp(), _pendingPort);
             }
 
             OnStatusMessage?.Invoke("Лобби создано!");

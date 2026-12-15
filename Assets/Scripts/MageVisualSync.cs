@@ -184,10 +184,91 @@ namespace MageArena.Visuals
         private Transform _leftUpperLeg;
         private Transform _leftFoot;
         private Transform _rightFoot;
+        private Transform _leftUpperArm;
+        private Transform _leftLowerArm;
+        private Transform _leftHand;
+        private Transform _rightUpperArm;
+        private Transform _rightLowerArm;
+        private Transform _rightHand;
         private Transform[] _legPoints;
         private readonly List<Transform> _skirtBones = new List<Transform>();
         private readonly List<Quaternion> _skirtBaseLocalRots = new List<Quaternion>();
         private float[] _skirtCurrentAngles;
+
+        // Team skin swap (Red default vs Blue Mage Robe)
+        private readonly Dictionary<Renderer, Material[]> _originalBodyMaterials = new Dictionary<Renderer, Material[]>();
+        private bool _isBlueTeamRobe;
+
+        // 3rd-person CTF flag-carrying pose & waving flag prop
+        private bool _isCarryingFlag;
+        private int _carriedFlagTeam;
+        private float _flagCarryBlend;
+        private GameObject _carriedFlag3P;
+        private Renderer[] _carriedFlag3PCloth;
+        private Renderer[] _carriedFlag3PAllRenderers;
+
+        public void SetTeamRobeBlue(bool isBlue)
+        {
+            if (_isBlueTeamRobe == isBlue && _originalBodyMaterials.Count > 0) return;
+            _isBlueTeamRobe = isBlue;
+
+            if (bodyRenderers == null || bodyRenderers.Length == 0)
+            {
+                bodyRenderers = GetComponentsInChildren<Renderer>(true);
+            }
+
+            var blueMat = isBlue ? Resources.Load<Material>("CTF/Mat_Mage_Robe_Blue") : null;
+            foreach (var r in bodyRenderers)
+            {
+                if (r == null) continue;
+                if (_carriedFlag3P != null && r.transform.IsChildOf(_carriedFlag3P.transform)) continue;
+
+                if (!_originalBodyMaterials.ContainsKey(r))
+                {
+                    _originalBodyMaterials[r] = r.sharedMaterials;
+                }
+
+                var orig = _originalBodyMaterials[r];
+                if (!isBlue || blueMat == null)
+                {
+                    r.sharedMaterials = orig;
+                }
+                else
+                {
+                    var mats = new Material[orig.Length];
+                    for (int i = 0; i < orig.Length; i++)
+                    {
+                        bool isRobe = orig[i] != null && (orig[i].name.Contains("Robe") || orig[i].name.Contains("Mage"));
+                        mats[i] = isRobe ? blueMat : orig[i];
+                    }
+                    r.sharedMaterials = mats;
+                }
+            }
+        }
+
+        public void SetCarryingFlag(bool carrying, int flagTeam)
+        {
+            _isCarryingFlag = carrying;
+            if (carrying && flagTeam != 0) _carriedFlagTeam = flagTeam;
+
+            if (carrying && _carriedFlag3P == null)
+            {
+                _carriedFlag3P = CtfFlagVisualBuilder.CreateCarriedFlagProp(
+                    transform, "CarriedFlag3P", poleLength: 2.30f, clothWidth: 0.72f, clothHeight: 1.05f,
+                    layer: gameObject.layer, out _carriedFlag3PCloth);
+                _carriedFlag3PAllRenderers = _carriedFlag3P.GetComponentsInChildren<Renderer>(true);
+                ApplyVisibilityMode();
+            }
+
+            if (_carriedFlag3P != null)
+            {
+                _carriedFlag3P.SetActive(carrying);
+                if (carrying)
+                {
+                    CtfFlagVisualBuilder.ApplyFlagTeamMaterial(_carriedFlag3PCloth, _carriedFlagTeam);
+                }
+            }
+        }
 
         private void Awake()
         {
@@ -233,6 +314,12 @@ namespace MageArena.Visuals
                 _leftUpperLeg = animator.GetBoneTransform(HumanBodyBones.LeftUpperLeg);
                 _leftFoot = animator.GetBoneTransform(HumanBodyBones.LeftFoot);
                 _rightFoot = animator.GetBoneTransform(HumanBodyBones.RightFoot);
+                _leftUpperArm = animator.GetBoneTransform(HumanBodyBones.LeftUpperArm);
+                _leftLowerArm = animator.GetBoneTransform(HumanBodyBones.LeftLowerArm);
+                _leftHand = animator.GetBoneTransform(HumanBodyBones.LeftHand);
+                _rightUpperArm = animator.GetBoneTransform(HumanBodyBones.RightUpperArm);
+                _rightLowerArm = animator.GetBoneTransform(HumanBodyBones.RightLowerArm);
+                _rightHand = animator.GetBoneTransform(HumanBodyBones.RightHand);
 
                 var pts = new List<Transform>();
                 AddIfNotNull(pts, animator.GetBoneTransform(HumanBodyBones.LeftLowerLeg));
@@ -305,12 +392,80 @@ namespace MageArena.Visuals
         private void LateUpdate()
         {
             ApplySlidePoseAndGrounding(instant: false);
+            ApplyFlagCarryPose3P();
 
             // Only run legacy fallback skirt pushout if MageClothPhysics is not installed
             if (_clothPhysics == null)
             {
                 UpdateLegacySkirtAvoidance();
             }
+        }
+
+        private void ApplyFlagCarryPose3P()
+        {
+            float targetBlend = _isCarryingFlag ? 1f : 0f;
+            _flagCarryBlend = Mathf.Lerp(_flagCarryBlend, targetBlend, Mathf.Clamp01(Time.deltaTime * 11f));
+            if (_flagCarryBlend < 0.005f) return;
+
+            float speed = movement != null ? movement.HorizontalSpeed : 0f;
+            float runBob = Mathf.Sin(Time.time * 10.5f) * Mathf.Clamp01(speed / 9f);
+
+            // Halo-style heroic diagonal two-handed flag-carry pose:
+            // Slight athletic forward lean, right hand raised by right shoulder gripping upper shaft,
+            // left hand brought diagonally across torso gripping lower shaft!
+            if (_chest != null)
+            {
+                _chest.Rotate(transform.right, (8f + runBob * 2.5f) * _flagCarryBlend, Space.World);
+                _chest.Rotate(transform.up, -12f * _flagCarryBlend, Space.World);
+            }
+
+            if (_rightUpperArm != null && _rightLowerArm != null && _rightHand != null)
+            {
+                Vector3 shoulderTargetDir = (transform.right * 0.45f + transform.up * 0.55f + transform.forward * 0.45f).normalized;
+                AimBoneToward(_rightUpperArm, _rightLowerArm, shoulderTargetDir, _flagCarryBlend * 0.85f);
+                Vector3 handTargetDir = (transform.up * 0.85f + transform.forward * 0.35f - transform.right * 0.15f).normalized;
+                AimBoneToward(_rightLowerArm, _rightHand, handTargetDir, _flagCarryBlend * 0.90f);
+            }
+
+            if (_leftUpperArm != null && _leftLowerArm != null && _leftHand != null)
+            {
+                Vector3 shoulderTargetDir = (-transform.right * 0.25f - transform.up * 0.55f + transform.forward * 0.72f).normalized;
+                AimBoneToward(_leftUpperArm, _leftLowerArm, shoulderTargetDir, _flagCarryBlend * 0.85f);
+                Vector3 handTargetDir = (transform.right * 0.78f + transform.forward * 0.45f - transform.up * 0.18f).normalized;
+                AimBoneToward(_leftLowerArm, _leftHand, handTargetDir, _flagCarryBlend * 0.90f);
+            }
+
+            if (_carriedFlag3P != null && _carriedFlag3P.activeSelf)
+            {
+                Vector3 upperGrip = _rightHand != null
+                    ? _rightHand.position
+                    : transform.TransformPoint(new Vector3(0.32f, 1.48f, 0.18f));
+                Vector3 lowerGrip = _leftHand != null
+                    ? _leftHand.position
+                    : transform.TransformPoint(new Vector3(-0.14f, 1.06f, 0.34f));
+
+                // Pole runs diagonally from lower-left-front hand through upper-right-shoulder hand!
+                Vector3 poleDir = upperGrip - lowerGrip;
+                if (poleDir.sqrMagnitude < 0.04f)
+                {
+                    poleDir = transform.TransformDirection(new Vector3(0.50f, 0.72f, -0.35f));
+                }
+                poleDir.Normalize();
+
+                Vector3 midGrip = Vector3.Lerp(lowerGrip, upperGrip, 0.52f);
+                _carriedFlag3P.transform.position = midGrip;
+                Vector3 poleUp = Vector3.Cross(poleDir, transform.right).normalized;
+                if (poleUp.y < 0f) poleUp = -poleUp;
+                _carriedFlag3P.transform.rotation = Quaternion.LookRotation(poleDir, poleUp);
+            }
+        }
+
+        private static void AimBoneToward(Transform bone, Transform child, Vector3 desiredWorldDir, float weight)
+        {
+            Vector3 curDir = child.position - bone.position;
+            if (curDir.sqrMagnitude < 0.0001f || desiredWorldDir.sqrMagnitude < 0.0001f) return;
+            Quaternion delta = Quaternion.FromToRotation(curDir.normalized, desiredWorldDir.normalized);
+            bone.rotation = Quaternion.Slerp(bone.rotation, delta * bone.rotation, Mathf.Clamp01(weight));
         }
 
         private void ApplySlidePoseAndGrounding(bool instant)
@@ -439,6 +594,13 @@ namespace MageArena.Visuals
                 if (r != null)
                 {
                     r.shadowCastingMode = mode;
+                }
+            }
+            if (_carriedFlag3PAllRenderers != null)
+            {
+                foreach (Renderer r in _carriedFlag3PAllRenderers)
+                {
+                    if (r != null) r.shadowCastingMode = mode;
                 }
             }
 

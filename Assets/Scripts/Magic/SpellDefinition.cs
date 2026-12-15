@@ -27,6 +27,7 @@ namespace MageArena.Magic
         public float lmbTrinityWaterDamage = 15f;
         public float lmbTrinityStormDamage = 20f;
         public float lmbTrinityFlameDamage = 10f;
+        public float lmbHealAmount = 30f;
         public float lmbProjectileSpeed = 32f;
         public float lmbRange = 35f;
         public float lmbRadius = 1.0f;

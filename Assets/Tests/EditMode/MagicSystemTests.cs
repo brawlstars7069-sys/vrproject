@@ -2,6 +2,7 @@ using System.Collections.Generic;
 using NUnit.Framework;
 using UnityEngine;
 using MageArena.Magic;
+using MageArena.Multiplayer;
 
 namespace MageArena.Tests
 {
@@ -199,15 +200,15 @@ namespace MageArena.Tests
         }
 
         [Test]
-        public void SelfDamage_NeverKillsPlayer_FloorsAt1Hp()
+        public void SelfDamage_CanKillPlayerDownToZeroHp()
         {
             var player = new ElementalStatusModel(100f, isImmortal: false);
             player.DealDamage(95f, false, _cfg);
             Assert.AreEqual(5f, player.CurrentHp);
 
-            // Self-cast 20 damage must leave 1 HP
+            // Self-cast 20 damage must now kill the player (0 HP, no 1 HP floor!)
             player.DealDamage(20f, true, _cfg);
-            Assert.AreEqual(1f, player.CurrentHp);
+            Assert.AreEqual(0f, player.CurrentHp);
         }
 
         [Test]
@@ -293,28 +294,77 @@ namespace MageArena.Tests
         }
 
         [Test]
-        public void Trinity123_LmbBurstAndBurn_AndRmbHealKeepsDebuffs()
+        public void Trinity123_LmbHealsAnyTarget_AndRmbSelfHealKeepsDebuffs()
         {
             var spell = ScriptableObject.CreateInstance<SpellDefinition>();
-            spell.lmbTrinityWaterDamage = 15f;
-            spell.lmbTrinityStormDamage = 20f;
-            spell.lmbTrinityFlameDamage = 10f;
-            spell.lmbBurnDps = 6f;
-            spell.lmbBurnDuration = 2f;
+            spell.lmbHealAmount = 30f;
+            spell.rmbSelfHeal = 20f;
 
-            var enemy = new ElementalStatusModel(100f);
-            enemy.ApplyWet(4f);
-            float total = ElementalDamageResolver.ResolveTrinity123Lmb(enemy, spell, _cfg);
-            Assert.AreEqual(45f, total, 0.01f);
-            Assert.AreEqual(55f, enemy.CurrentHp, 0.01f);
-            Assert.AreEqual(PrimaryStatusType.Burning, enemy.PrimaryStatus);
+            var target = new ElementalStatusModel(100f);
+            target.DealDamage(60f, false, _cfg);
+            target.ApplyBurning(6f, 3f);
+            Assert.AreEqual(40f, target.CurrentHp, 0.01f);
+
+            // 123 LMB now HEALS whichever player (ally OR enemy) it hits by +30 HP!
+            float healed = ElementalDamageResolver.ResolveTrinity123Lmb(target, spell, _cfg);
+            Assert.AreEqual(30f, healed, 0.01f);
+            Assert.AreEqual(70f, target.CurrentHp, 0.01f);
 
             // 123 RMB heals +20 HP while keeping Burning intact
-            enemy.Heal(20f, _cfg);
-            Assert.AreEqual(75f, enemy.CurrentHp, 0.01f);
-            Assert.AreEqual(PrimaryStatusType.Burning, enemy.PrimaryStatus);
+            target.Heal(20f, _cfg);
+            Assert.AreEqual(90f, target.CurrentHp, 0.01f);
+            Assert.AreEqual(PrimaryStatusType.Burning, target.PrimaryStatus);
 
             Object.DestroyImmediate(spell);
+        }
+
+        [Test]
+        public void SpellChargeSystem_3IndependentCharges_ComplexityCooldowns_1s_175s_25s()
+        {
+            var charges = new SpellChargeSystem();
+            Assert.AreEqual(3, charges.AvailableCharges);
+
+            // Consume 1-element (1.0s), 2-element (1.75s), 3-element (2.5s)
+            Assert.IsTrue(charges.TryConsumeCharge(1));
+            Assert.IsTrue(charges.TryConsumeCharge(2));
+            Assert.IsTrue(charges.TryConsumeCharge(3));
+            Assert.AreEqual(0, charges.AvailableCharges);
+
+            // 4th cast blocked while all 3 charges recover
+            Assert.IsFalse(charges.TryConsumeCharge(1));
+
+            // After 1.05s -> 1st charge ready, 2nd & 3rd still recharging
+            charges.Tick(1.05f);
+            Assert.AreEqual(1, charges.AvailableCharges);
+            Assert.IsTrue(charges.GetSlot(0).IsReady);
+            Assert.IsFalse(charges.GetSlot(1).IsReady);
+            Assert.IsFalse(charges.GetSlot(2).IsReady);
+
+            // After another 0.75s (1.80s total) -> 2nd charge ready
+            charges.Tick(0.75f);
+            Assert.AreEqual(2, charges.AvailableCharges);
+            Assert.IsTrue(charges.GetSlot(1).IsReady);
+            Assert.IsFalse(charges.GetSlot(2).IsReady);
+
+            // After another 0.75s (2.55s total) -> all 3 charges ready!
+            charges.Tick(0.75f);
+            Assert.AreEqual(3, charges.AvailableCharges);
+        }
+
+        [Test]
+        public void CtfRespawnCalculator_EscalatesAfter3rdDeathUpTo12s_AndLocksTo3sWhenFlagAway()
+        {
+            Assert.AreEqual(3f, CtfRespawnCalculator.ComputeRespawnSeconds(1, ownFlagAway: false));
+            Assert.AreEqual(3f, CtfRespawnCalculator.ComputeRespawnSeconds(2, ownFlagAway: false));
+            Assert.AreEqual(3f, CtfRespawnCalculator.ComputeRespawnSeconds(3, ownFlagAway: false));
+            Assert.AreEqual(6f, CtfRespawnCalculator.ComputeRespawnSeconds(4, ownFlagAway: false));
+            Assert.AreEqual(9f, CtfRespawnCalculator.ComputeRespawnSeconds(5, ownFlagAway: false));
+            Assert.AreEqual(12f, CtfRespawnCalculator.ComputeRespawnSeconds(6, ownFlagAway: false));
+            Assert.AreEqual(12f, CtfRespawnCalculator.ComputeRespawnSeconds(9, ownFlagAway: false));
+
+            // When own flag is stolen/away, cooldown is immediately locked to 3s regardless of deaths!
+            Assert.AreEqual(3f, CtfRespawnCalculator.ComputeRespawnSeconds(6, ownFlagAway: true));
+            Assert.AreEqual(3f, CtfRespawnCalculator.ComputeRespawnSeconds(10, ownFlagAway: true));
         }
 
         [Test]

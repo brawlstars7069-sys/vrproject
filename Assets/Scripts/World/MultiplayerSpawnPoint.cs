@@ -11,14 +11,18 @@ namespace MageArena.World
         [Range(1, 6)]
         [SerializeField] private int spawnIndex = 1;
         [SerializeField] private string zoneLabel = "North-East Village";
+        [Tooltip("0 = Any / FFA, 1 = Red Team, 2 = Blue Team")]
+        [SerializeField] private int teamId = 0;
 
         public int SpawnIndex => spawnIndex;
         public string ZoneLabel => zoneLabel;
+        public int TeamId => teamId;
 
-        public void Configure(int index, string label)
+        public void Configure(int index, string label, int team = 0)
         {
             spawnIndex = Mathf.Clamp(index, 1, 6);
             zoneLabel = label;
+            teamId = Mathf.Clamp(team, 0, 2);
         }
 
         private void OnDrawGizmos()

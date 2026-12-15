@@ -22,13 +22,19 @@ namespace MageArena.Multiplayer
 
         [Header("Scene & Prefabs")]
         [SerializeField] private string arenaSceneName = "NordicFortressScene";
+        [SerializeField] private string ctfSceneName = "CTF";
         [SerializeField] private GameObject networkPlayerPrefab;
 
+        public readonly NetworkVariable<GameModeType> GameMode = new NetworkVariable<GameModeType>(GameModeType.FreeForAll);
         public readonly NetworkVariable<int> MatchDurationSeconds = new NetworkVariable<int>(300);
         public readonly NetworkVariable<int> KillLimit = new NetworkVariable<int>(15);
         public readonly NetworkVariable<int> MaxPlayers = new NetworkVariable<int>(6);
         public readonly NetworkVariable<MatchPhase> Phase = new NetworkVariable<MatchPhase>(MatchPhase.Lobby);
         public readonly NetworkVariable<float> MatchTimeRemaining = new NetworkVariable<float>(300f);
+        public readonly NetworkVariable<int> RedScore = new NetworkVariable<int>(0);
+        public readonly NetworkVariable<int> BlueScore = new NetworkVariable<int>(0);
+        public readonly NetworkVariable<bool> RedFlagAway = new NetworkVariable<bool>(false);
+        public readonly NetworkVariable<bool> BlueFlagAway = new NetworkVariable<bool>(false);
         public readonly NetworkVariable<FixedString32Bytes> WinnerName = new NetworkVariable<FixedString32Bytes>(new FixedString32Bytes(""));
         public readonly NetworkVariable<FixedString32Bytes> HostIpDisplay = new NetworkVariable<FixedString32Bytes>(new FixedString32Bytes("127.0.0.1"));
         public readonly NetworkVariable<ushort> HostPort = new NetworkVariable<ushort>(7777);
@@ -40,9 +46,13 @@ namespace MageArena.Multiplayer
 
         // Server-side assist tracker: victimClientId -> (attackerClientId -> lastHitTime)
         private readonly Dictionary<ulong, Dictionary<ulong, float>> _recentAttackers = new Dictionary<ulong, Dictionary<ulong, float>>();
+        // Server-side CTF death escalation counter per player (resets when own flag is stolen or any team scores)
+        private readonly Dictionary<ulong, int> _ctfDeathsSinceReset = new Dictionary<ulong, int>();
         private const float AssistWindowSeconds = 8.0f;
         private float _pingUpdateTimer;
         private bool _spawnedPlayersForScene;
+
+        public string ActiveTargetSceneName => GameMode.Value == GameModeType.CaptureTheFlag ? ctfSceneName : arenaSceneName;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
         private static void ResetStatics()
@@ -61,12 +71,17 @@ namespace MageArena.Multiplayer
             networkPlayerPrefab = prefab;
         }
 
-        public void ConfigureLobbyOnServer(int durationSeconds, int killLimit, int maxPlayers, string hostIp, ushort port)
+        public void ConfigureLobbyOnServer(GameModeType mode, int durationSeconds, int scoreLimit, int maxPlayers, string hostIp, ushort port)
         {
+            GameMode.Value = mode;
             MatchDurationSeconds.Value = Mathf.Clamp(durationSeconds, 60, 1800);
-            KillLimit.Value = Mathf.Clamp(killLimit, 1, 100);
+            KillLimit.Value = mode == GameModeType.CaptureTheFlag ? Mathf.Clamp(scoreLimit, 1, 20) : Mathf.Clamp(scoreLimit, 1, 100);
             MaxPlayers.Value = Mathf.Clamp(maxPlayers, 2, 6);
             MatchTimeRemaining.Value = MatchDurationSeconds.Value;
+            RedScore.Value = 0;
+            BlueScore.Value = 0;
+            RedFlagAway.Value = false;
+            BlueFlagAway.Value = false;
             Phase.Value = MatchPhase.Lobby;
             WinnerName.Value = new FixedString32Bytes("");
             HostIpDisplay.Value = new FixedString32Bytes(string.IsNullOrEmpty(hostIp) ? "127.0.0.1" : hostIp);
@@ -78,9 +93,12 @@ namespace MageArena.Multiplayer
             Instance = this;
             Players.OnListChanged += HandlePlayersListChanged;
             Phase.OnValueChanged += HandlePhaseChanged;
+            GameMode.OnValueChanged += HandleGameModeChanged;
             MatchDurationSeconds.OnValueChanged += HandleConfigChanged;
             KillLimit.OnValueChanged += HandleConfigChanged;
             MaxPlayers.OnValueChanged += HandleConfigChanged;
+            RedScore.OnValueChanged += HandleConfigChanged;
+            BlueScore.OnValueChanged += HandleConfigChanged;
 
             if (IsServer)
             {
@@ -104,9 +122,12 @@ namespace MageArena.Multiplayer
         {
             if (Players != null) Players.OnListChanged -= HandlePlayersListChanged;
             Phase.OnValueChanged -= HandlePhaseChanged;
+            GameMode.OnValueChanged -= HandleGameModeChanged;
             MatchDurationSeconds.OnValueChanged -= HandleConfigChanged;
             KillLimit.OnValueChanged -= HandleConfigChanged;
             MaxPlayers.OnValueChanged -= HandleConfigChanged;
+            RedScore.OnValueChanged -= HandleConfigChanged;
+            BlueScore.OnValueChanged -= HandleConfigChanged;
 
             if (NetworkManager != null)
             {
@@ -155,6 +176,11 @@ namespace MageArena.Multiplayer
             OnMatchStateChanged?.Invoke();
         }
 
+        private void HandleGameModeChanged(GameModeType _, GameModeType __)
+        {
+            OnMatchStateChanged?.Invoke();
+        }
+
         private void HandleConfigChanged(int _, int __)
         {
             OnMatchStateChanged?.Invoke();
@@ -168,6 +194,16 @@ namespace MageArena.Multiplayer
 
         private void HandleClientDisconnectedServer(ulong clientId)
         {
+            if (CtfFlagManager.Instance != null)
+            {
+                Vector3 dropPos = Vector3.zero;
+                foreach (var pl in FindObjectsByType<NetworkPlayerController>())
+                {
+                    if (pl.OwnerClientId == clientId) { dropPos = pl.transform.position; break; }
+                }
+                CtfFlagManager.Instance.DropFlagOnDeathServer(clientId, dropPos);
+            }
+
             for (int i = Players.Count - 1; i >= 0; i--)
             {
                 if (Players[i].ClientId == clientId)
@@ -177,6 +213,7 @@ namespace MageArena.Multiplayer
                 }
             }
             _recentAttackers.Remove(clientId);
+            _ctfDeathsSinceReset.Remove(clientId);
         }
 
         private void RegisterOrUpdatePlayer(ulong clientId, string rawName, bool isHost)
@@ -194,6 +231,7 @@ namespace MageArena.Multiplayer
             }
 
             int slot = FindLowestFreeSlot();
+            TeamId autoTeam = PickBalancedTeam();
             Players.Add(new NetworkPlayerData
             {
                 ClientId = clientId,
@@ -204,8 +242,20 @@ namespace MageArena.Multiplayer
                 Deaths = 0,
                 Assists = 0,
                 PingMs = 0,
-                SpawnSlot = slot
+                SpawnSlot = slot,
+                Team = autoTeam
             });
+        }
+
+        private TeamId PickBalancedTeam()
+        {
+            int red = 0, blue = 0;
+            for (int i = 0; i < Players.Count; i++)
+            {
+                if (Players[i].Team == TeamId.Red) red++;
+                else if (Players[i].Team == TeamId.Blue) blue++;
+            }
+            return red <= blue ? TeamId.Red : TeamId.Blue;
         }
 
         private int FindLowestFreeSlot()
@@ -295,12 +345,31 @@ namespace MageArena.Multiplayer
         }
 
         [Rpc(SendTo.Server, InvokePermission = RpcInvokePermission.Everyone)]
+        public void SelectTeamServerRpc(TeamId desiredTeam, RpcParams rpcParams = default)
+        {
+            if (Phase.Value != MatchPhase.Lobby || GameMode.Value != GameModeType.CaptureTheFlag) return;
+            if (desiredTeam != TeamId.Red && desiredTeam != TeamId.Blue) return;
+            ulong sender = rpcParams.Receive.SenderClientId;
+            for (int i = 0; i < Players.Count; i++)
+            {
+                if (Players[i].ClientId == sender)
+                {
+                    var p = Players[i];
+                    p.Team = desiredTeam;
+                    Players[i] = p;
+                    return;
+                }
+            }
+        }
+
+        [Rpc(SendTo.Server, InvokePermission = RpcInvokePermission.Everyone)]
         public void StartMatchServerRpc(RpcParams rpcParams = default)
         {
             if (rpcParams.Receive.SenderClientId != NetworkManager.ServerClientId) return;
             if (Phase.Value != MatchPhase.Lobby || !AreAllPlayersReady()) return;
 
             _recentAttackers.Clear();
+            _ctfDeathsSinceReset.Clear();
             _spawnedPlayersForScene = false;
             for (int i = 0; i < Players.Count; i++)
             {
@@ -308,19 +377,27 @@ namespace MageArena.Multiplayer
                 p.Kills = 0;
                 p.Deaths = 0;
                 p.Assists = 0;
+                if (GameMode.Value == GameModeType.CaptureTheFlag && p.Team == TeamId.None)
+                {
+                    p.Team = PickBalancedTeam();
+                }
                 Players[i] = p;
             }
 
+            RedScore.Value = 0;
+            BlueScore.Value = 0;
+            RedFlagAway.Value = false;
+            BlueFlagAway.Value = false;
             MatchTimeRemaining.Value = MatchDurationSeconds.Value;
             WinnerName.Value = new FixedString32Bytes("");
             Phase.Value = MatchPhase.Playing;
 
-            NetworkManager.SceneManager.LoadScene(arenaSceneName, LoadSceneMode.Single);
+            NetworkManager.SceneManager.LoadScene(ActiveTargetSceneName, LoadSceneMode.Single);
         }
 
         private void HandleSceneLoadCompleted(string sceneName, LoadSceneMode loadSceneMode, List<ulong> clientsCompleted, List<ulong> clientsTimedOut)
         {
-            if (!IsServer || sceneName != arenaSceneName || _spawnedPlayersForScene) return;
+            if (!IsServer || sceneName != ActiveTargetSceneName || _spawnedPlayersForScene) return;
             _spawnedPlayersForScene = true;
 
             SpawnAllMatchPlayersServer();
@@ -341,21 +418,53 @@ namespace MageArena.Multiplayer
             var spawnPoints = FindObjectsByType<MultiplayerSpawnPoint>();
             Array.Sort(spawnPoints, (a, b) => a.SpawnIndex.CompareTo(b.SpawnIndex));
 
+            int redSlot = 0, blueSlot = 0;
             for (int i = 0; i < Players.Count; i++)
             {
                 var p = Players[i];
-                GetSpawnTransform(spawnPoints, p.SpawnSlot, out Vector3 spawnPos, out Quaternion spawnRot);
+                Vector3 spawnPos;
+                Quaternion spawnRot;
+                if (GameMode.Value == GameModeType.CaptureTheFlag)
+                {
+                    int teamSlot = p.Team == TeamId.Blue ? blueSlot++ : redSlot++;
+                    GetTeamSpawnTransform(spawnPoints, p.Team, teamSlot, out spawnPos, out spawnRot);
+                }
+                else
+                {
+                    GetSpawnTransform(spawnPoints, p.SpawnSlot, out spawnPos, out spawnRot);
+                }
+
                 var go = Instantiate(networkPlayerPrefab, spawnPos, spawnRot);
                 go.name = $"NetPlayer_{p.ClientId}_{p.PlayerName}";
+                var npc = go.GetComponent<NetworkPlayerController>();
                 var no = go.GetComponent<NetworkObject>();
                 no.SpawnAsPlayerObject(p.ClientId, destroyWithScene: true);
+                if (npc != null)
+                {
+                    npc.SetTeamServer(GameMode.Value == GameModeType.CaptureTheFlag ? p.Team : TeamId.None);
+                }
             }
         }
 
         public void GetBestRespawnPoint(ulong victimClientId, out Vector3 pos, out Quaternion rot)
         {
-            var spawnPoints = FindObjectsByType<MultiplayerSpawnPoint>();
-            if (spawnPoints == null || spawnPoints.Length == 0)
+            var allSpawns = FindObjectsByType<MultiplayerSpawnPoint>();
+            var filtered = new List<MultiplayerSpawnPoint>();
+
+            if (GameMode.Value == GameModeType.CaptureTheFlag && TryGetPlayer(victimClientId, out var pd) && pd.Team != TeamId.None)
+            {
+                int targetTeamInt = (int)pd.Team;
+                foreach (var sp in allSpawns)
+                {
+                    if (sp.TeamId == targetTeamInt) filtered.Add(sp);
+                }
+            }
+            if (filtered.Count == 0 && allSpawns != null)
+            {
+                filtered.AddRange(allSpawns);
+            }
+
+            if (filtered.Count == 0)
             {
                 pos = new Vector3(0f, 1.2f, -20f);
                 rot = Quaternion.identity;
@@ -364,10 +473,10 @@ namespace MageArena.Multiplayer
 
             // Pick spawn point farthest from living opponents
             var allPlayers = FindObjectsByType<NetworkPlayerController>();
-            MultiplayerSpawnPoint best = spawnPoints[0];
+            MultiplayerSpawnPoint best = filtered[0];
             float bestMinDist = -1f;
 
-            foreach (var sp in spawnPoints)
+            foreach (var sp in filtered)
             {
                 float minDist = float.MaxValue;
                 foreach (var pl in allPlayers)
@@ -385,6 +494,27 @@ namespace MageArena.Multiplayer
 
             pos = best.transform.position + Vector3.up * 0.15f;
             rot = best.transform.rotation;
+        }
+
+        private static void GetTeamSpawnTransform(MultiplayerSpawnPoint[] allSpawns, TeamId team, int teamSlot, out Vector3 pos, out Quaternion rot)
+        {
+            var teamList = new List<MultiplayerSpawnPoint>();
+            int tInt = (int)team;
+            if (allSpawns != null)
+            {
+                foreach (var sp in allSpawns)
+                {
+                    if (sp.TeamId == tInt) teamList.Add(sp);
+                }
+            }
+            if (teamList.Count > 0)
+            {
+                var sp = teamList[Mathf.Abs(teamSlot) % teamList.Count];
+                pos = sp.transform.position + Vector3.up * 0.15f;
+                rot = sp.transform.rotation;
+                return;
+            }
+            GetSpawnTransform(allSpawns, teamSlot, out pos, out rot);
         }
 
         private static void GetSpawnTransform(MultiplayerSpawnPoint[] spawnPoints, int slot, out Vector3 pos, out Quaternion rot)
@@ -416,7 +546,104 @@ namespace MageArena.Multiplayer
         }
 
         /// <summary>
-        /// Server records a kill, increments victim deaths & recent assisters, and checks kill limit victory.
+        /// Computes authoritative respawn duration for a newly killed player.
+        /// In CTF: 3s for first 3 deaths, then +3s per death up to 12s, OR 3s while own flag is away!
+        /// </summary>
+        public float ComputeRespawnDurationServer(ulong victimClientId)
+        {
+            if (GameMode.Value != GameModeType.CaptureTheFlag)
+            {
+                return CtfRespawnCalculator.BaseRespawnSeconds;
+            }
+
+            bool ownFlagAway = false;
+            if (TryGetPlayer(victimClientId, out var pd))
+            {
+                if (pd.Team == TeamId.Red) ownFlagAway = RedFlagAway.Value;
+                else if (pd.Team == TeamId.Blue) ownFlagAway = BlueFlagAway.Value;
+            }
+
+            if (ownFlagAway)
+            {
+                _ctfDeathsSinceReset[victimClientId] = 0;
+                return CtfRespawnCalculator.BaseRespawnSeconds;
+            }
+
+            _ctfDeathsSinceReset.TryGetValue(victimClientId, out int deaths);
+            deaths++;
+            _ctfDeathsSinceReset[victimClientId] = deaths;
+            return CtfRespawnCalculator.ComputeRespawnSeconds(deaths, ownFlagAway: false);
+        }
+
+        /// <summary>
+        /// Called when a team's flag is stolen from its base:
+        /// Immediately resets that team's respawn cooldowns to 3s (including currently dead players!).
+        /// </summary>
+        public void OnTeamFlagStolenServer(TeamId stolenTeam)
+        {
+            if (!IsServer) return;
+            if (stolenTeam == TeamId.Red) RedFlagAway.Value = true;
+            else if (stolenTeam == TeamId.Blue) BlueFlagAway.Value = true;
+
+            for (int i = 0; i < Players.Count; i++)
+            {
+                if (Players[i].Team == stolenTeam)
+                {
+                    _ctfDeathsSinceReset[Players[i].ClientId] = 0;
+                }
+            }
+
+            foreach (var pl in FindObjectsByType<NetworkPlayerController>())
+            {
+                if (pl.Team == stolenTeam)
+                {
+                    pl.ClampRespawnTimerServer(CtfRespawnCalculator.BaseRespawnSeconds);
+                }
+            }
+        }
+
+        public void OnTeamFlagReturnedToBaseServer(TeamId team)
+        {
+            if (!IsServer) return;
+            if (team == TeamId.Red) RedFlagAway.Value = false;
+            else if (team == TeamId.Blue) BlueFlagAway.Value = false;
+        }
+
+        /// <summary>
+        /// Called when a team captures the enemy flag on their own base:
+        /// +1 point, resets respawn cooldowns for ALL players on the map, checks FlagLimit win!
+        /// </summary>
+        public void OnTeamScoredCtfServer(TeamId scoringTeam)
+        {
+            if (!IsServer || Phase.Value != MatchPhase.Playing) return;
+
+            if (scoringTeam == TeamId.Red)
+            {
+                RedScore.Value++;
+                BlueFlagAway.Value = false;
+            }
+            else if (scoringTeam == TeamId.Blue)
+            {
+                BlueScore.Value++;
+                RedFlagAway.Value = false;
+            }
+
+            // Reset respawn escalation for EVERY player on the map!
+            _ctfDeathsSinceReset.Clear();
+            foreach (var pl in FindObjectsByType<NetworkPlayerController>())
+            {
+                pl.ClampRespawnTimerServer(CtfRespawnCalculator.BaseRespawnSeconds);
+            }
+
+            if (RedScore.Value >= KillLimit.Value || BlueScore.Value >= KillLimit.Value)
+            {
+                FinishMatchServer();
+            }
+        }
+
+        /// <summary>
+        /// Server records a kill, increments victim deaths & recent assisters, and checks kill limit victory (FFA).
+        /// Friendly fire is explicitly allowed in CTF!
         /// </summary>
         public void RecordKillServer(ulong victimClientId, ulong killerClientId)
         {
@@ -450,7 +677,10 @@ namespace MageArena.Multiplayer
                 {
                     p.Kills++;
                     dirty = true;
-                    if (p.Kills >= KillLimit.Value) hitKillLimit = true;
+                    if (GameMode.Value == GameModeType.FreeForAll && p.Kills >= KillLimit.Value)
+                    {
+                        hitKillLimit = true;
+                    }
                 }
                 if (assisters.Contains(p.ClientId))
                 {
@@ -471,16 +701,25 @@ namespace MageArena.Multiplayer
             if (Phase.Value == MatchPhase.MatchOver) return;
 
             string winner = "Ничья";
-            int bestKills = -1;
-            int bestDeaths = int.MaxValue;
-            for (int i = 0; i < Players.Count; i++)
+            if (GameMode.Value == GameModeType.CaptureTheFlag)
             {
-                var p = Players[i];
-                if (p.Kills > bestKills || (p.Kills == bestKills && p.Deaths < bestDeaths))
+                if (RedScore.Value > BlueScore.Value) winner = "КРАСНАЯ КОМАНДА";
+                else if (BlueScore.Value > RedScore.Value) winner = "СИНЯЯ КОМАНДА";
+                else winner = "Ничья";
+            }
+            else
+            {
+                int bestKills = -1;
+                int bestDeaths = int.MaxValue;
+                for (int i = 0; i < Players.Count; i++)
                 {
-                    bestKills = p.Kills;
-                    bestDeaths = p.Deaths;
-                    winner = p.PlayerName.ToString();
+                    var p = Players[i];
+                    if (p.Kills > bestKills || (p.Kills == bestKills && p.Deaths < bestDeaths))
+                    {
+                        bestKills = p.Kills;
+                        bestDeaths = p.Deaths;
+                        winner = p.PlayerName.ToString();
+                    }
                 }
             }
 

@@ -11,6 +11,19 @@ namespace MageArena.Multiplayer
         MatchOver = 2
     }
 
+    public enum GameModeType : byte
+    {
+        FreeForAll = 0,
+        CaptureTheFlag = 1
+    }
+
+    public enum TeamId : byte
+    {
+        None = 0,
+        Red = 1,
+        Blue = 2
+    }
+
     /// <summary>
     /// Compact replicated roster & scoreboard entry for each connected player (up to 6).
     /// </summary>
@@ -25,6 +38,7 @@ namespace MageArena.Multiplayer
         public int Assists;
         public int PingMs;
         public int SpawnSlot;
+        public TeamId Team;
 
         public void NetworkSerialize<T>(BufferSerializer<T> serializer) where T : IReaderWriter
         {
@@ -37,6 +51,7 @@ namespace MageArena.Multiplayer
             serializer.SerializeValue(ref Assists);
             serializer.SerializeValue(ref PingMs);
             serializer.SerializeValue(ref SpawnSlot);
+            serializer.SerializeValue(ref Team);
         }
 
         public bool Equals(NetworkPlayerData other)
@@ -49,7 +64,8 @@ namespace MageArena.Multiplayer
                 && Deaths == other.Deaths
                 && Assists == other.Assists
                 && PingMs == other.PingMs
-                && SpawnSlot == other.SpawnSlot;
+                && SpawnSlot == other.SpawnSlot
+                && Team == other.Team;
         }
     }
 }

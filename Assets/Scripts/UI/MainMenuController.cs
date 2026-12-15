@@ -18,6 +18,7 @@ namespace MageArena.UI
 
         private Canvas _canvas;
         private RectTransform _mainPanel;
+        private RectTransform _mapSelectPanel;
         private RectTransform _settingsPanel;
         private Slider _volumeSlider;
         private Text _volumeText;
@@ -30,6 +31,7 @@ namespace MageArena.UI
         private Quaternion _camBaseRot;
 
         public bool IsSettingsOpen => _settingsPanel != null && _settingsPanel.gameObject.activeSelf;
+        public bool IsMapSelectOpen => _mapSelectPanel != null && _mapSelectPanel.gameObject.activeSelf;
 
         private void Awake()
         {
@@ -70,9 +72,10 @@ namespace MageArena.UI
             }
 
             var kb = Keyboard.current;
-            if (kb != null && kb.escapeKey.wasPressedThisFrame && IsSettingsOpen)
+            if (kb != null && kb.escapeKey.wasPressedThisFrame)
             {
-                ShowSettings(false);
+                if (IsSettingsOpen) ShowSettings(false);
+                else if (IsMapSelectOpen) ShowMapSelect(false);
             }
         }
 
@@ -80,13 +83,26 @@ namespace MageArena.UI
         {
             if (_mainPanel != null) _mainPanel.gameObject.SetActive(!open);
             if (_settingsPanel != null) _settingsPanel.gameObject.SetActive(open);
+            if (_mapSelectPanel != null && open) _mapSelectPanel.gameObject.SetActive(false);
             if (open) SyncSettingsUI();
+        }
+
+        public void ShowMapSelect(bool open)
+        {
+            if (_mainPanel != null) _mainPanel.gameObject.SetActive(!open);
+            if (_mapSelectPanel != null) _mapSelectPanel.gameObject.SetActive(open);
+            if (_settingsPanel != null && open) _settingsPanel.gameObject.SetActive(false);
         }
 
         public void OnPlayClicked()
         {
+            ShowMapSelect(true);
+        }
+
+        public void LoadSoloMap(string sceneName)
+        {
             Time.timeScale = 1f;
-            SceneManager.LoadScene(gameSceneName);
+            SceneManager.LoadScene(string.IsNullOrEmpty(sceneName) ? gameSceneName : sceneName);
         }
 
         public void OnQuitClicked()
@@ -183,6 +199,37 @@ namespace MageArena.UI
             closeBtn.onClick.AddListener(() => ShowSettings(false));
 
             _settingsPanel.gameObject.SetActive(false);
+
+            // --- Left-center Map Selection Card (opened by "Играть") ---
+            _mapSelectPanel = MenuUiFactory.CreatePanel(_canvas.transform, "MapSelectPanel", MenuUiFactory.PanelBg, withBorder: true);
+            _mapSelectPanel.anchorMin = new Vector2(0f, 0.5f);
+            _mapSelectPanel.anchorMax = new Vector2(0f, 0.5f);
+            _mapSelectPanel.pivot = new Vector2(0f, 0.5f);
+            _mapSelectPanel.anchoredPosition = new Vector2(115f, 0f);
+            _mapSelectPanel.sizeDelta = new Vector2(450f, 360f);
+
+            var mVlg = _mapSelectPanel.gameObject.AddComponent<VerticalLayoutGroup>();
+            mVlg.padding = new RectOffset(28, 28, 24, 24);
+            mVlg.spacing = 14f;
+            mVlg.childControlWidth = true;
+            mVlg.childControlHeight = false;
+            mVlg.childForceExpandWidth = true;
+
+            var mTitle = MenuUiFactory.CreateText(_mapSelectPanel, "MapTitle", "ВЫБОР КАРТЫ", 26, MenuUiFactory.AccentGold, TextAnchor.MiddleLeft, FontStyle.Bold);
+            mTitle.rectTransform.sizeDelta = new Vector2(0f, 34f);
+            MenuUiFactory.CreateDivider(_mapSelectPanel, "MapDiv", new Color(MenuUiFactory.AccentGold.r, MenuUiFactory.AccentGold.g, MenuUiFactory.AccentGold.b, 0.35f), 2f);
+
+            var map1Btn = MenuUiFactory.CreateMenuButton(_mapSelectPanel, "Map_FortressBtn", "Цитадель в горах", interactable: true, primaryAccent: true, badge: "FFA");
+            map1Btn.onClick.AddListener(() => LoadSoloMap("NordicFortressScene"));
+
+            var map2Btn = MenuUiFactory.CreateMenuButton(_mapSelectPanel, "Map_CtfBtn", "Захват флага", interactable: true, primaryAccent: false, badge: "CTF");
+            map2Btn.onClick.AddListener(() => LoadSoloMap("CTF"));
+
+            var backMapBtn = MenuUiFactory.CreateCompactButton(_mapSelectPanel, "MapBackBtn", "Назад", primary: false);
+            backMapBtn.GetComponent<RectTransform>().sizeDelta = new Vector2(0f, 46f);
+            backMapBtn.onClick.AddListener(() => ShowMapSelect(false));
+
+            _mapSelectPanel.gameObject.SetActive(false);
 
             // Bottom-right Nickname Input Card (for multiplayer display)
             var nickCard = MenuUiFactory.CreatePanel(_canvas.transform, "NicknameCard", new Color(0.055f, 0.072f, 0.115f, 0.82f), withBorder: true);

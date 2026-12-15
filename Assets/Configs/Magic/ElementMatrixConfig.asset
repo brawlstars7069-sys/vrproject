@@ -13,7 +13,7 @@ MonoBehaviour:
   m_Name: ElementMatrixConfig
   m_EditorClassIdentifier: MageArena.Runtime::MageArena.Magic.ElementMatrixConfig
   playerMaxHp: 100
-  selfDamageMinHpFloor: 1
+  selfDamageMinHpFloor: 0
   selfHazardDamageMultiplier: 0.5
   meleeDamage: 20
   meleeRange: 2.4

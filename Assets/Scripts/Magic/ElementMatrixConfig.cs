@@ -7,7 +7,7 @@ namespace MageArena.Magic
     {
         [Header("Player & Melee Defaults")]
         public float playerMaxHp = 100f;
-        public float selfDamageMinHpFloor = 1f;
+        public float selfDamageMinHpFloor = 0f;
         [Range(0f, 1f)] public float selfHazardDamageMultiplier = 0.5f;
         public float meleeDamage = 20f;
         public float meleeRange = 2.4f;

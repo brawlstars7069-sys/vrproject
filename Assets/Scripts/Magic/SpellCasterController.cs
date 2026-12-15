@@ -17,6 +17,7 @@ namespace MageArena.Magic
         [SerializeField] private MageArena.Visuals.MageVisualSync visualSync;
 
         private readonly ElementalComboBuffer _comboBuffer = new ElementalComboBuffer();
+        private readonly SpellChargeSystem _charges = new SpellChargeSystem();
         private CombatMode _currentMode = CombatMode.Melee;
         private float _meleeCooldownTimer;
 
@@ -29,9 +30,11 @@ namespace MageArena.Magic
 
         public CombatMode CurrentMode => _currentMode;
         public ElementalComboBuffer ComboBuffer => _comboBuffer;
+        public SpellChargeSystem Charges => _charges;
         public SpellDatabase Database => spellDatabase;
         public CombatTarget SelfTarget => selfTarget;
         public bool IsChannelingSteam => _isChannelingSteam;
+        public bool IsCarryingFlag { get; set; }
 
         public event Action<ElementType> OnElementAdded;
         public event Action<SpellDefinition, bool> OnSpellCast;
@@ -39,10 +42,17 @@ namespace MageArena.Magic
         public event Action<Vector3, Vector3> OnNetworkMeleeAttack;
         public event Action OnMeleeAttack;
         public event Action OnComboCleared;
+        public event Action OnOutOfCharges;
         public bool AcceptLocalInput { get; set; } = true;
         public bool IsCombatBlocked =>
+            IsCarryingFlag ||
             (movement != null && (movement.IsMantling || movement.IsStunned)) ||
             (selfTarget != null && selfTarget.Model != null && selfTarget.Model.IsStunned);
+
+        public void ResetCharges()
+        {
+            _charges.ResetAll();
+        }
 
         public SpellDefinition CurrentPreparedSpell =>
             spellDatabase != null && _comboBuffer.HasCombo
@@ -79,6 +89,8 @@ namespace MageArena.Magic
 
         private void Update()
         {
+            _charges.Tick(Time.deltaTime);
+
             if (_meleeCooldownTimer > 0f)
             {
                 _meleeCooldownTimer -= Time.deltaTime;
@@ -150,13 +162,18 @@ namespace MageArena.Magic
                 return;
             }
 
-            // LMB — Attack cast
+            // LMB — Attack / Targeted Heal cast (consumes 1 spell charge!)
             if (mouse.leftButton.wasPressedThisFrame && _comboBuffer.HasCombo)
             {
                 var spell = CurrentPreparedSpell;
                 if (spell != null)
                 {
-                    if (spell.lmbIsChanneled && spell.lmbBehavior == SpellLmbBehavior.SteamStream)
+                    int elementCount = Mathf.Clamp(_comboBuffer.Count, 1, 3);
+                    if (!_charges.TryConsumeCharge(elementCount))
+                    {
+                        OnOutOfCharges?.Invoke();
+                    }
+                    else if (spell.lmbIsChanneled && spell.lmbBehavior == SpellLmbBehavior.SteamStream)
                     {
                         StartSteamChannel(spell);
                         OnSpellCast?.Invoke(spell, false);
@@ -171,17 +188,25 @@ namespace MageArena.Magic
                     }
                 }
             }
-            // RMB — Self cast
+            // RMB — Self cast (consumes 1 spell charge!)
             else if (mouse.rightButton.wasPressedThisFrame && _comboBuffer.HasCombo)
             {
                 var spell = CurrentPreparedSpell;
                 if (spell != null)
                 {
-                    OnNetworkSpellCast?.Invoke(spell.comboCode, true, transform.position + Vector3.up, transform.forward);
-                    CastRmbSpell(spell);
-                    OnSpellCast?.Invoke(spell, true);
-                    MageArena.World.RavenFlockManager.Instance?.AlertArea(transform.position, 12f);
-                    _comboBuffer.Clear();
+                    int elementCount = Mathf.Clamp(_comboBuffer.Count, 1, 3);
+                    if (!_charges.TryConsumeCharge(elementCount))
+                    {
+                        OnOutOfCharges?.Invoke();
+                    }
+                    else
+                    {
+                        OnNetworkSpellCast?.Invoke(spell.comboCode, true, transform.position + Vector3.up, transform.forward);
+                        CastRmbSpell(spell);
+                        OnSpellCast?.Invoke(spell, true);
+                        MageArena.World.RavenFlockManager.Instance?.AlertArea(transform.position, 12f);
+                        _comboBuffer.Clear();
+                    }
                 }
             }
         }
@@ -387,14 +412,16 @@ namespace MageArena.Magic
                     FireTripleLightningBurst(origin, dir, spell, cfg);
                     break;
 
-                case SpellLmbBehavior.TrinityBolt: // 123
-                    SpellProjectile.Spawn(origin, dir * spell.lmbProjectileSpeed, 0.42f, 0.3f, 0f, 3.5f, spell.primaryColor, selfTarget, (pos, target) =>
+                case SpellLmbBehavior.TrinityBolt: // 123 — Targeted Heal Bolt (heals ANY hit player: ally or enemy!)
+                    Color healCol = cfg != null ? cfg.healColor : new Color(0.30f, 0.95f, 0.48f);
+                    SpellProjectile.Spawn(origin, dir * spell.lmbProjectileSpeed, 0.40f, 0.34f, 0f, 3.5f, healCol, selfTarget, (pos, target) =>
                     {
+                        SpellVfxHelper.SpawnBurst(pos, healCol, 1.15f, 0.32f, cfg);
                         if (target != null)
                         {
                             ElementalDamageResolver.ResolveTrinity123Lmb(target.Model, spell, cfg);
                         }
-                    });
+                    }, null, null, spell.rmbCastSfx != null ? spell.rmbCastSfx : spell.lmbHitSfx, spell.sfxVolume, cfg);
                     break;
 
                 case SpellLmbBehavior.LavaGrenade: // 133

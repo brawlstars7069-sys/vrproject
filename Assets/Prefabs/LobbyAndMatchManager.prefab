@@ -45,7 +45,7 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: d5a57f767e5e46a458fc5d3c628d0cbb, type: 3}
   m_Name: 
   m_EditorClassIdentifier: Unity.Netcode.Runtime::Unity.Netcode.NetworkObject
-  GlobalObjectIdHash: 1242726764
+  GlobalObjectIdHash: 1906465935
   InScenePlacedSourceGlobalObjectIdHash: 0
   GhostObject: {fileID: 0}
   HasGhost: 0
@@ -55,7 +55,7 @@ MonoBehaviour:
   Ownership: 1
   AlwaysReplicateAsRoot: 0
   SynchronizeTransform: 1
-  m_InScenePlaced: 1
+  m_InScenePlaced: 0
   ActiveSceneSynchronization: 0
   SceneMigrationSynchronization: 0
   SpawnWithObservers: 1
@@ -78,4 +78,5 @@ MonoBehaviour:
   m_EditorClassIdentifier: MageArena.Runtime::MageArena.Multiplayer.LobbyAndMatchManager
   ShowTopMostFoldoutHeaderGroup: 1
   arenaSceneName: NordicFortressScene
+  ctfSceneName: CTF
   networkPlayerPrefab: {fileID: 704651276784899528, guid: 1b04591fdb6492b43b03dad536097fb1, type: 3}

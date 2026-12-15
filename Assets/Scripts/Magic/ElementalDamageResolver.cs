@@ -212,20 +212,15 @@ namespace MageArena.Magic
         }
 
         /// <summary>
-        /// 123 LMB: Trinity cycle — Water (15) -> Storm on Wet (20, removes Wet) -> Flame (10) + Burn (6/s, 2s).
-        /// Fully data-driven from SpellDefinition.
+        /// 123 LMB: Targeted Heal — restores HP to whichever player (ally OR enemy) is hit.
+        /// Uses spell.lmbHealAmount if > 0, else spell.rmbSelfHeal (default 30 HP).
         /// </summary>
         public static float ResolveTrinity123Lmb(ElementalStatusModel target, SpellDefinition spell, ElementMatrixConfig cfg)
         {
-            if (target == null || spell == null || cfg == null || target.IsInvulnerable) return 0f;
+            if (target == null || spell == null || cfg == null) return 0f;
 
-            target.RemoveWet();
-            float total = 0f;
-            total += target.DealDamage(spell.lmbTrinityWaterDamage, false, cfg, cfg.waterColor, "WATER");
-            total += target.DealDamage(spell.lmbTrinityStormDamage, false, cfg, cfg.stormColor, "STORM");
-            total += target.DealDamage(spell.lmbTrinityFlameDamage, false, cfg, cfg.flameColor, "FLAME");
-            target.ApplyBurning(spell.lmbBurnDps, spell.lmbBurnDuration, spell.lmbBurnTier, false);
-            return total;
+            float healAmt = spell.lmbHealAmount > 0f ? spell.lmbHealAmount : (spell.rmbSelfHeal > 0f ? spell.rmbSelfHeal : 30f);
+            return target.Heal(healAmt, cfg);
         }
 
         /// <summary>
