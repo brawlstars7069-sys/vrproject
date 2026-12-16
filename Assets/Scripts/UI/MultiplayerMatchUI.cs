@@ -3,6 +3,7 @@ using Unity.Netcode;
 using UnityEngine;
 using UnityEngine.InputSystem;
 using UnityEngine.UI;
+using MageArena.Audio;
 using MageArena.Multiplayer;
 
 namespace MageArena.UI
@@ -116,6 +117,7 @@ namespace MageArena.UI
                     _matchOverSubText.text = isCtf
                         ? $"Матч завершён  |  Счёт: Красные {lobby.RedScore.Value} : {lobby.BlueScore.Value} Синие (до {lobby.KillLimit.Value})"
                         : $"Матч завершён  |  Лимит убийств: {lobby.KillLimit.Value}";
+                    GameMusicPlayer.PlayMatchOverMusic();
                 }
             }
 
@@ -357,7 +359,11 @@ namespace MageArena.UI
             exitRt.pivot = new Vector2(0.5f, 0.5f);
             exitRt.anchoredPosition = new Vector2(0f, -255f);
             exitRt.sizeDelta = new Vector2(300f, 54f);
-            exitBtn.onClick.AddListener(() => NetworkGameManager.Instance?.LeaveSessionAndReturnToMenu());
+            exitBtn.onClick.AddListener(() =>
+            {
+                GameMusicPlayer.StopMusic();
+                NetworkGameManager.Instance?.LeaveSessionAndReturnToMenu();
+            });
             _matchOverRoot.SetActive(false);
 
             // --- TAB SCOREBOARD PANEL ---

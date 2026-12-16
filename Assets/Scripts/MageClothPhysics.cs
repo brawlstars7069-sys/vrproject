@@ -33,8 +33,8 @@ namespace MageArena.Visuals
         [Tooltip("Backward drag scaled by horizontal run/slide speed.")]
         [SerializeField] private float skirtRunDrag = 0.32f;
         [SerializeField] private float skirtMaxTipSpeed = 2.6f;
-        [SerializeField] private float skirtMaxAngleDeg = 42f;
-        [SerializeField] private float skirtTipMaxAngleDeg = 46f;
+        [SerializeField] private float skirtMaxAngleDeg = 68f;
+        [SerializeField] private float skirtTipMaxAngleDeg = 68f;
         [SerializeField] private float skirtFloorClearance = 0.045f;
         [SerializeField] private float skirtOutwardFlareOnFloor = 0.35f;
 
@@ -52,11 +52,12 @@ namespace MageArena.Visuals
         [SerializeField] private float windFrequency = 1.25f;
         [SerializeField] private Vector3 windDirection = new Vector3(0.75f, 0.0f, 0.66f);
 
-        [Header("Body Capsule Collision Radii (Tight to prevent idle pushout)")]
-        [SerializeField] private float thighRadius = 0.095f;
-        [SerializeField] private float shinRadius = 0.080f;
+        [Header("Body Capsule Collision Radii (Zero leg-through-robe clipping)")]
+        [SerializeField] private float thighRadius = 0.142f;
+        [SerializeField] private float shinRadius = 0.112f;
+        [SerializeField] private float kneeRadius = 0.145f;
         [SerializeField] private float torsoRadius = 0.155f;
-        [SerializeField] private float skirtNodeRadius = 0.024f;
+        [SerializeField] private float skirtNodeRadius = 0.036f;
         [SerializeField] private float sleeveNodeRadius = 0.022f;
 
         private class ClothChain
@@ -360,14 +361,21 @@ namespace MageArena.Visuals
 
             Vector3 dir1 = (c.midPos - rootPos).normalized;
             if (dir1.sqrMagnitude < 0.0001f) dir1 = weightedRestDir1;
-            // Heavy robe cannot fly upward past horizontal
-            if (!hitFloor1 && dir1.y > -0.25f)
+            // Heavy robe cannot fly upward from wind/turns, but CAN drape cleanly over a raised knee!
+            if (!hitFloor1 && !hitLeg1 && dir1.y > -0.25f)
             {
                 dir1.y = -0.25f;
                 dir1.Normalize();
             }
             dir1 = ClampConeDirection(dir1, weightedRestDir1, skirtMaxAngleDeg);
             c.midPos = rootPos + dir1 * c.rootLength;
+
+            // Final guaranteed post-clamp leg-clearance pass (zero velocity bounce)
+            if (PushOutOfLegs(ref c.midPos, skirtNodeRadius, panelOutXZ))
+            {
+                dir1 = (c.midPos - rootPos).normalized;
+                c.midPos = rootPos + dir1 * c.rootLength;
+            }
 
             // Apply rotation to segment 1
             Vector3 curWorldAim1 = c.rootBone.TransformDirection(c.rootLocalAimAxis).normalized;
@@ -397,7 +405,7 @@ namespace MageArena.Visuals
 
             Vector3 dir2 = (c.endPos - tipRootPos).normalized;
             if (dir2.sqrMagnitude < 0.0001f) dir2 = targetDir2;
-            if (!hitFloor2 && dir2.y > -0.18f)
+            if (!hitFloor2 && !hitLeg2 && dir2.y > -0.18f)
             {
                 dir2.y = -0.18f;
                 dir2.Normalize();
@@ -405,7 +413,12 @@ namespace MageArena.Visuals
             dir2 = ClampConeDirection(dir2, dir1, skirtTipMaxAngleDeg);
             c.endPos = tipRootPos + dir2 * c.tipLength;
 
-            // Final floor safety pass so hem never dips underground during Crouch/Slide
+            // Final guaranteed leg-clearance + floor safety pass
+            if (PushOutOfLegs(ref c.endPos, skirtNodeRadius, panelOutXZ))
+            {
+                dir2 = (c.endPos - tipRootPos).normalized;
+                c.endPos = tipRootPos + dir2 * c.tipLength;
+            }
             if (ApplyFloorDraping(ref c.endPos, tipRootPos, hipsPos, groundY + skirtFloorClearance, skirtOutwardFlareOnFloor * 0.4f))
             {
                 dir2 = (c.endPos - tipRootPos).normalized;
@@ -503,10 +516,12 @@ namespace MageArena.Visuals
             if (_leftLowerLeg != null && _leftFoot != null)
             {
                 hit |= PushOutOfCapsule(ref point, _leftLowerLeg.position, _leftFoot.position, shinRadius + nodeRadius, outwardBias);
+                hit |= PushOutOfCapsule(ref point, _leftLowerLeg.position, _leftLowerLeg.position, kneeRadius + nodeRadius, outwardBias);
             }
             if (_rightLowerLeg != null && _rightFoot != null)
             {
                 hit |= PushOutOfCapsule(ref point, _rightLowerLeg.position, _rightFoot.position, shinRadius + nodeRadius, outwardBias);
+                hit |= PushOutOfCapsule(ref point, _rightLowerLeg.position, _rightLowerLeg.position, kneeRadius + nodeRadius, outwardBias);
             }
             return hit;
         }

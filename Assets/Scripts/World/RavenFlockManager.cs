@@ -30,6 +30,45 @@ namespace MageArena.World
             Instance = null;
         }
 
+        private float _playerRefreshTimer;
+        private readonly List<Transform> _trackedPlayers = new List<Transform>();
+
+        public Transform GetClosestPlayerTransform(Vector3 fromPos)
+        {
+            _playerRefreshTimer -= Time.deltaTime;
+            if (_playerRefreshTimer <= 0f || _trackedPlayers.Count == 0)
+            {
+                _playerRefreshTimer = 1.0f;
+                _trackedPlayers.Clear();
+                if (playerTransform != null && playerTransform.gameObject.activeInHierarchy)
+                {
+                    _trackedPlayers.Add(playerTransform);
+                }
+                foreach (var m in FindObjectsByType<MageArena.Movement.MageMovementController>())
+                {
+                    if (m != null && m.gameObject.activeInHierarchy && !_trackedPlayers.Contains(m.transform))
+                    {
+                        _trackedPlayers.Add(m.transform);
+                    }
+                }
+            }
+
+            Transform best = playerTransform;
+            float bestDistSq = best != null ? (best.position - fromPos).sqrMagnitude : float.MaxValue;
+            for (int i = 0; i < _trackedPlayers.Count; i++)
+            {
+                Transform t = _trackedPlayers[i];
+                if (t == null || !t.gameObject.activeInHierarchy) continue;
+                float dSq = (t.position - fromPos).sqrMagnitude;
+                if (dSq < bestDistSq)
+                {
+                    bestDistSq = dSq;
+                    best = t;
+                }
+            }
+            return best;
+        }
+
         private void Awake()
         {
             Instance = this;

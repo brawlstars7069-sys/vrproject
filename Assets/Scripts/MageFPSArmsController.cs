@@ -11,10 +11,18 @@ namespace MageArena.Visuals
         None,
         MeleeRight,
         MeleeLeft,
+        MeleeHookLeft,
+        MeleeUppercutRight,
         Cast1H,
         Cast2H,
         CastCall,
-        SelfCast
+        SelfCast,
+        CastHeavyThrow,
+        CastTwinStream,
+        CastWaveSweep,
+        CastVortexSwirl,
+        CastHealBlessing,
+        CastIncinerateClap
     }
 
     /// <summary>
@@ -204,7 +212,8 @@ namespace MageArena.Visuals
         private FpsCastAnimType _activeAction = FpsCastAnimType.None;
         private float _actionTimer;
         private float _actionDuration = 0.4f;
-        private bool _nextMeleeLeft;
+        private int _meleeComboStep;
+        private float _meleeComboResetTimer;
 
         // Finger twitch pulses on element 1 / 2 / 3 selection
         private float _thumbTwitchTimer;
@@ -388,11 +397,33 @@ namespace MageArena.Visuals
 
         private void HandleMeleeAttack()
         {
-            _activeAction = _nextMeleeLeft ? FpsCastAnimType.MeleeLeft : FpsCastAnimType.MeleeRight;
-            _nextMeleeLeft = !_nextMeleeLeft;
-            _actionDuration = 0.36f;
+            // Expressive 4-hit boxing combo: Left Snap Jab -> Right Heavy Cross -> Left Wide Hook -> Right Rising Uppercut!
+            switch (_meleeComboStep % 4)
+            {
+                case 0:
+                    _activeAction = FpsCastAnimType.MeleeLeft;
+                    _actionDuration = 0.34f;
+                    _recoilVel += new Vector3(0.015f, -0.025f, -0.14f);
+                    break;
+                case 1:
+                    _activeAction = FpsCastAnimType.MeleeRight;
+                    _actionDuration = 0.40f;
+                    _recoilVel += new Vector3(-0.022f, -0.035f, -0.20f);
+                    break;
+                case 2:
+                    _activeAction = FpsCastAnimType.MeleeHookLeft;
+                    _actionDuration = 0.42f;
+                    _recoilVel += new Vector3(0.035f, -0.02f, -0.16f);
+                    break;
+                default:
+                    _activeAction = FpsCastAnimType.MeleeUppercutRight;
+                    _actionDuration = 0.44f;
+                    _recoilVel += new Vector3(-0.015f, 0.055f, -0.18f);
+                    break;
+            }
+            _meleeComboStep = (_meleeComboStep + 1) % 4;
+            _meleeComboResetTimer = 1.15f;
             _actionTimer = _actionDuration;
-            _recoilVel += new Vector3(0f, -0.04f, -0.15f);
         }
 
         private void HandleSpellCast(SpellDefinition spell, bool isSelfCast)
@@ -415,29 +446,76 @@ namespace MageArena.Visuals
 
             switch (spell.lmbBehavior)
             {
+                // Quick precision single-hand snap flick (1, 2, 12)
                 case SpellLmbBehavior.WaterBolt:
                 case SpellLmbBehavior.StormBolt:
-                case SpellLmbBehavior.Fireball:
                 case SpellLmbBehavior.ShockingWater:
                     _activeAction = FpsCastAnimType.Cast1H;
-                    _actionDuration = 0.40f;
-                    _recoilVel += new Vector3(0f, 0.05f, -0.18f);
+                    _actionDuration = 0.36f;
+                    _recoilVel += new Vector3(0f, 0.045f, -0.16f);
                     break;
 
+                // Weighty arcing lob / hurl for fiery & molten projectiles (3, 33, 133, 233)
+                case SpellLmbBehavior.Fireball:
+                case SpellLmbBehavior.FirestormOrb:
+                case SpellLmbBehavior.LavaGrenade:
+                case SpellLmbBehavior.MagmaOrb:
+                    _activeAction = FpsCastAnimType.CastHeavyThrow;
+                    _actionDuration = 0.46f;
+                    _recoilVel += new Vector3(0.015f, 0.06f, -0.20f);
+                    break;
+
+                // Pressurized dual-palm forward hydro/boiling streams (11, 113)
+                case SpellLmbBehavior.TwinWaterStreams:
+                case SpellLmbBehavior.BoilingWater:
+                    _activeAction = FpsCastAnimType.CastTwinStream;
+                    _actionDuration = 0.48f;
+                    _recoilVel += new Vector3(0f, 0.03f, -0.22f);
+                    break;
+
+                // Sweeping low-to-high ocean heave for Tsunami (111)
+                case SpellLmbBehavior.TsunamiWave:
+                    _activeAction = FpsCastAnimType.CastWaveSweep;
+                    _actionDuration = 0.56f;
+                    _recoilVel += new Vector3(0f, 0.09f, -0.18f);
+                    break;
+
+                // Dramatic skyward summon & lightning snap (22, 122, 222)
                 case SpellLmbBehavior.ChainLightning:
-                case SpellLmbBehavior.ElectricWhirlpool:
                 case SpellLmbBehavior.TripleLightning:
                 case SpellLmbBehavior.SkyWrathAoE:
-                case SpellLmbBehavior.FireTornado:
                     _activeAction = FpsCastAnimType.CastCall;
-                    _actionDuration = 0.58f;
+                    _actionDuration = 0.54f;
                     _recoilVel += new Vector3(0f, 0.08f, -0.10f);
                     break;
 
+                // Circular conjuring spiral for Whirlpool & Fire Tornado (112, 223)
+                case SpellLmbBehavior.ElectricWhirlpool:
+                case SpellLmbBehavior.FireTornado:
+                    _activeAction = FpsCastAnimType.CastVortexSwirl;
+                    _actionDuration = 0.58f;
+                    _recoilVel += new Vector3(0f, 0.05f, -0.12f);
+                    break;
+
+                // Reverent open-palm radiant healing offering (123 LMB)
+                case SpellLmbBehavior.TrinityBolt:
+                    _activeAction = FpsCastAnimType.CastHealBlessing;
+                    _actionDuration = 0.50f;
+                    _recoilVel += new Vector3(0f, 0.05f, -0.08f);
+                    break;
+
+                // Explosive two-handed clap detonation (333 Incinerate)
+                case SpellLmbBehavior.IncinerateBlast:
+                    _activeAction = FpsCastAnimType.CastIncinerateClap;
+                    _actionDuration = 0.58f;
+                    _recoilVel += new Vector3(0f, 0.04f, -0.28f);
+                    break;
+
+                // Condensed two-handed plasma push (23 & default)
                 default:
                     _activeAction = FpsCastAnimType.Cast2H;
-                    _actionDuration = 0.50f;
-                    _recoilVel += new Vector3(0f, 0.06f, -0.22f);
+                    _actionDuration = 0.48f;
+                    _recoilVel += new Vector3(0f, 0.055f, -0.22f);
                     break;
             }
             _actionTimer = _actionDuration;
@@ -459,6 +537,8 @@ namespace MageArena.Visuals
             _activeAction = FpsCastAnimType.None;
             _actionTimer = 0f;
             _magicBlend = 0f;
+            _flagCarryBlend = 0f;
+            SetCarryingFlag(false, 0);
             _walkBlend = 0f;
             _sprintBlend = 0f;
             _crouchBlend = 0f;
@@ -469,6 +549,7 @@ namespace MageArena.Visuals
             _thumbTwitchTimer = 0f;
             _indexTwitchTimer = 0f;
             _pinkyTwitchTimer = 0f;
+            for (int i = 0; i < 3; i++) _orbScales[i] = 0f;
 
             switch (_debugPose)
             {
@@ -476,8 +557,27 @@ namespace MageArena.Visuals
                     break;
                 case "MeleePunch":
                     _activeAction = FpsCastAnimType.MeleeRight;
-                    _actionDuration = 0.36f;
+                    _actionDuration = 0.40f;
+                    _actionTimer = 0.23f;
+                    break;
+                case "MeleeJab":
+                    _activeAction = FpsCastAnimType.MeleeLeft;
+                    _actionDuration = 0.34f;
+                    _actionTimer = 0.20f;
+                    break;
+                case "MeleeHook":
+                    _activeAction = FpsCastAnimType.MeleeHookLeft;
+                    _actionDuration = 0.42f;
                     _actionTimer = 0.22f;
+                    break;
+                case "MeleeUppercut":
+                    _activeAction = FpsCastAnimType.MeleeUppercutRight;
+                    _actionDuration = 0.44f;
+                    _actionTimer = 0.24f;
+                    break;
+                case "FlagCarry":
+                    SetCarryingFlag(true, 1);
+                    _flagCarryBlend = 1f;
                     break;
                 case "MagicIdleOrbs":
                     _magicBlend = 1f;
@@ -485,6 +585,12 @@ namespace MageArena.Visuals
                     _debugOrbs.Add(ElementType.Storm);
                     _debugOrbs.Add(ElementType.Flame);
                     for (int i = 0; i < 3; i++) _orbScales[i] = 1f;
+                    break;
+                case "MagicThumbTwitch":
+                    _magicBlend = 1f;
+                    _debugOrbs.Add(ElementType.Water);
+                    _orbScales[0] = 1f;
+                    _thumbTwitchTimer = TwitchDuration * 0.5f;
                     break;
                 case "Cast1H":
                     _magicBlend = 1f;
@@ -501,6 +607,36 @@ namespace MageArena.Visuals
                 case "CastCall":
                     _magicBlend = 1f;
                     _activeAction = FpsCastAnimType.CastCall;
+                    _actionDuration = 0.54f;
+                    _actionTimer = 0.28f;
+                    break;
+                case "CastHeavyThrow":
+                    _magicBlend = 1f;
+                    _activeAction = FpsCastAnimType.CastHeavyThrow;
+                    _actionDuration = 0.46f;
+                    _actionTimer = 0.24f;
+                    break;
+                case "CastWaveSweep":
+                    _magicBlend = 1f;
+                    _activeAction = FpsCastAnimType.CastWaveSweep;
+                    _actionDuration = 0.56f;
+                    _actionTimer = 0.28f;
+                    break;
+                case "CastVortexSwirl":
+                    _magicBlend = 1f;
+                    _activeAction = FpsCastAnimType.CastVortexSwirl;
+                    _actionDuration = 0.58f;
+                    _actionTimer = 0.30f;
+                    break;
+                case "CastHealBlessing":
+                    _magicBlend = 1f;
+                    _activeAction = FpsCastAnimType.CastHealBlessing;
+                    _actionDuration = 0.50f;
+                    _actionTimer = 0.24f;
+                    break;
+                case "CastIncinerateClap":
+                    _magicBlend = 1f;
+                    _activeAction = FpsCastAnimType.CastIncinerateClap;
                     _actionDuration = 0.58f;
                     _actionTimer = 0.30f;
                     break;
@@ -665,44 +801,47 @@ namespace MageArena.Visuals
 
         private static ArmPose BuildFlagCarryPose(bool isLeft)
         {
+            // Heroic, clearly framed two-handed diagonal flagpole carry in FPS view:
+            // - Left hand sits comfortably lower-left gripping lower shaft.
+            // - Right hand sits clearly higher upper-right gripping upper shaft,
+            //   angling the waving banner diagonally UP-RIGHT proudly (just like the Halo reference!).
             if (isLeft)
             {
-                // Lower-left hand gripping lower shaft across front of body
                 return new ArmPose
                 {
-                    uaForward = 24f,
-                    uaPitch = -14f,
-                    uaRoll = -12f,
-                    faBend = 56f,
+                    uaForward = 66f,
+                    uaPitch = 8f,
+                    uaRoll = 6f,
+                    faBend = 46f,
                     faPitch = 12f,
-                    supination = 18f,
+                    supination = 82f,
                     wristPitch = 4f,
-                    wristYaw = 10f,
-                    thumbCurl = 0.72f,
-                    indexCurl = 0.88f,
-                    middleCurl = 0.90f,
-                    ringCurl = 0.90f,
-                    pinkyCurl = 0.88f,
-                    fingerSpread = 0.04f
+                    wristYaw = 8f,
+                    thumbCurl = 0.92f,
+                    indexCurl = 0.96f,
+                    middleCurl = 0.98f,
+                    ringCurl = 0.98f,
+                    pinkyCurl = 0.96f,
+                    fingerSpread = 0.0f
                 };
             }
-            // Upper-right hand raised gripping upper shaft diagonally!
+
             return new ArmPose
             {
-                uaForward = 16f,
-                uaPitch = 14f,
-                uaRoll = 10f,
-                faBend = 68f,
-                faPitch = 24f,
-                supination = -18f,
-                wristPitch = -6f,
-                wristYaw = -8f,
-                thumbCurl = 0.72f,
-                indexCurl = 0.88f,
-                middleCurl = 0.90f,
-                ringCurl = 0.90f,
-                pinkyCurl = 0.88f,
-                fingerSpread = 0.04f
+                uaForward = 62f,
+                uaPitch = -22f,
+                uaRoll = 6f,
+                faBend = 48f,
+                faPitch = 36f,
+                supination = 84f,
+                wristPitch = -4f,
+                wristYaw = 6f,
+                thumbCurl = 0.92f,
+                indexCurl = 0.96f,
+                middleCurl = 0.98f,
+                ringCurl = 0.98f,
+                pinkyCurl = 0.96f,
+                fingerSpread = 0.0f
             };
         }
 
@@ -711,15 +850,17 @@ namespace MageArena.Visuals
             if (_carriedFlag1P == null || !_carriedFlag1P.activeSelf) return;
             if (_left.hand == null || _right.hand == null) return;
 
-            Vector3 lGrip = _left.hand.position + _left.hand.forward * 0.04f;
-            Vector3 rGrip = _right.hand.position + _right.hand.forward * 0.04f;
+            // Anchor flagpole DEAD-CENTER inside both curled fists (hand.up runs wrist -> palm center -> fingers, -hand.forward is palm side!)
+            Vector3 lGrip = _left.hand.TransformPoint(new Vector3(0f, 0.082f, -0.026f));
+            Vector3 rGrip = _right.hand.TransformPoint(new Vector3(0f, 0.082f, -0.026f));
             Vector3 poleDir = rGrip - lGrip;
             if (poleDir.sqrMagnitude < 0.005f)
             {
-                poleDir = transform.TransformDirection(new Vector3(0.65f, 0.55f, 0.25f));
+                poleDir = transform.TransformDirection(new Vector3(0.62f, 0.52f, 0.12f));
             }
             poleDir.Normalize();
 
+            // Place banner smoothly along the diagonal shaft extending proudly past the upper-right hand
             _carriedFlag1P.transform.position = Vector3.Lerp(lGrip, rGrip, 0.56f);
             Vector3 upRef = Vector3.Cross(poleDir, transform.forward).normalized;
             if (upRef.y < 0f) upRef = -upRef;
@@ -767,7 +908,7 @@ namespace MageArena.Visuals
 
             if (st == MovementState.Mantle)
             {
-                _mantleProgress = Mathf.Clamp01(_mantleProgress + dt * 1.4f);
+                _mantleProgress = movement != null ? movement.MantleNormalizedProgress : Mathf.Clamp01(_mantleProgress + dt * 1.4f);
             }
             else
             {
@@ -788,6 +929,12 @@ namespace MageArena.Visuals
                     _actionTimer = 0f;
                     _activeAction = FpsCastAnimType.None;
                 }
+            }
+
+            if (_meleeComboResetTimer > 0f)
+            {
+                _meleeComboResetTimer -= dt;
+                if (_meleeComboResetTimer <= 0f) _meleeComboStep = 0;
             }
 
             if (_thumbTwitchTimer > 0f) _thumbTwitchTimer = Mathf.Max(0f, _thumbTwitchTimer - dt);
@@ -817,48 +964,71 @@ namespace MageArena.Visuals
 
         private static ArmPose BuildMeleeIdlePose(bool isLeft)
         {
-            // Clean, balanced AAA FPS brawler guard: hands closer together in the lower-middle third,
-            // burgundy & gold cuffs framing both wrists without crowding the crosshair, natural L/R asymmetry.
+            // Distinct, athletic first-person orthodox brawler / boxer guard:
+            // - Left lead fist held higher & forward framing lower-left third, knuckles angled toward target.
+            // - Right power fist held slightly tighter & lower-right, cocked ready to unload a cross or uppercut!
+            // - Both fists tightly clenched with thumbs locked cleanly over index/middle knuckles.
+            if (isLeft)
+            {
+                return new ArmPose
+                {
+                    uaForward = 66f,
+                    uaPitch = 2f,
+                    uaRoll = 8f,
+                    faBend = 48f,
+                    faPitch = 34f,
+                    supination = 76f,
+                    wristPitch = 2f,
+                    wristYaw = 6f,
+                    thumbCurl = 0.95f,
+                    indexCurl = 0.96f,
+                    middleCurl = 0.98f,
+                    ringCurl = 0.98f,
+                    pinkyCurl = 0.98f,
+                    fingerSpread = 0.0f
+                };
+            }
+
             return new ArmPose
             {
-                uaForward = isLeft ? 63f : 61f,
-                uaPitch = isLeft ? -22f : -25f,
-                uaRoll = 8f,
-                faBend = isLeft ? 39f : 41f,
-                faPitch = isLeft ? 22f : 24f,
-                supination = isLeft ? 74f : 70f,
-                wristPitch = isLeft ? 2f : 4f,
-                wristYaw = isLeft ? 8f : 10f,
-                thumbCurl = 0.48f,
-                indexCurl = 0.46f,
-                middleCurl = 0.54f,
-                ringCurl = 0.62f,
-                pinkyCurl = 0.70f,
-                fingerSpread = 0.05f
+                uaForward = 58f,
+                uaPitch = -8f,
+                uaRoll = 10f,
+                faBend = 54f,
+                faPitch = 28f,
+                supination = 82f,
+                wristPitch = 2f,
+                wristYaw = 8f,
+                thumbCurl = 0.95f,
+                indexCurl = 0.96f,
+                middleCurl = 0.98f,
+                ringCurl = 0.98f,
+                pinkyCurl = 0.98f,
+                fingerSpread = 0.0f
             };
         }
 
         private static ArmPose BuildMagicIdlePose(bool isLeft)
         {
-            // Natural battle-mage stance (hands closer together, burgundy & gold cuffs clearly framed):
-            // - Left hand cradles the 3 orbiting elemental orbs comfortably palm-up in the lower-left third.
-            // - Right hand sits slightly poised/higher with open curved sorcerer fingers ready to cast.
+            // Natural dark-fantasy battle-mage stance with anatomically comfortable wrists:
+            // - Left hand cradles the 3 orbiting elemental orbs softly palm-up in the lower-left third.
+            // - Right hand hovers slightly poised with relaxed curved sorcerer fingers ready to weave spells.
             return new ArmPose
             {
-                uaForward = isLeft ? 65f : 63f,
-                uaPitch = isLeft ? -18f : -15f,
-                uaRoll = 8f,
-                faBend = isLeft ? 40f : 38f,
-                faPitch = isLeft ? 14f : 20f,
-                supination = isLeft ? 158f : 146f,
-                wristPitch = isLeft ? -24f : -16f,
-                wristYaw = isLeft ? 12f : 8f,
-                thumbCurl = 0.14f,
+                uaForward = isLeft ? 64f : 62f,
+                uaPitch = isLeft ? -18f : -14f,
+                uaRoll = 6f,
+                faBend = isLeft ? 39f : 37f,
+                faPitch = isLeft ? 15f : 19f,
+                supination = isLeft ? 148f : 132f,
+                wristPitch = isLeft ? -14f : -10f,
+                wristYaw = isLeft ? 8f : 5f,
+                thumbCurl = 0.16f,
                 indexCurl = isLeft ? 0.14f : 0.16f,
                 middleCurl = isLeft ? 0.20f : 0.22f,
                 ringCurl = isLeft ? 0.28f : 0.30f,
                 pinkyCurl = isLeft ? 0.36f : 0.36f,
-                fingerSpread = 0.32f
+                fingerSpread = 0.30f
             };
         }
 
@@ -941,35 +1111,39 @@ namespace MageArena.Visuals
                 R.uaForward -= 4f * _airBlend;
             }
 
-            // Mantle (Ledge Climb): hands reach up, grip ledge firmly, pull body over with weight
+            // Mantle (Ledge Climb): synced 1:1 with MantleNormalizedProgress — reach & grip ledge lip (0..0.18),
+            // pull torso up with effort (0.18..0.72), press over lip & release cleanly (0.72..1.0)!
             if (_mantleBlend > 0.01f)
             {
-                float grabPhase = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01(_mantleProgress / 0.35f));
-                float pullPhase = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01((_mantleProgress - 0.30f) / 0.65f));
-                float pitchCurve = Mathf.Lerp(32f, -22f, pullPhase) * grabPhase;
+                float grabPhase = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01(_mantleProgress / 0.18f));
+                float pullPhase = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01((_mantleProgress - 0.16f) / 0.56f));
+                float pressOver = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01((_mantleProgress - 0.68f) / 0.32f));
+
+                float pitchCurve = Mathf.Lerp(26f, -14f, pullPhase) * grabPhase * (1f - pressOver * 0.55f);
 
                 ArmPose mantlePose = new ArmPose
                 {
-                    uaForward = Mathf.Lerp(74f, 58f, pullPhase),
+                    uaForward = Mathf.Lerp(72f, 56f, pullPhase),
                     uaPitch = pitchCurve,
-                    uaRoll = 0f,
-                    faBend = Mathf.Lerp(22f, 48f, pullPhase),
-                    faPitch = Mathf.Lerp(26f, -8f, pullPhase),
-                    supination = 12f,
-                    wristPitch = 26f,
+                    uaRoll = -4f,
+                    faBend = Mathf.Lerp(24f, 44f, pullPhase) - pressOver * 12f,
+                    faPitch = Mathf.Lerp(22f, -4f, pullPhase),
+                    supination = 8f, // Natural palms-down grip on ledge surface
+                    wristPitch = Mathf.Lerp(18f, 12f, pullPhase),
                     wristYaw = 0f,
-                    thumbCurl = 0.78f,
-                    indexCurl = 0.88f,
-                    middleCurl = 0.90f,
-                    ringCurl = 0.90f,
-                    pinkyCurl = 0.90f,
-                    fingerSpread = 0.14f
+                    thumbCurl = Mathf.Lerp(0.75f, 0.30f, pressOver),
+                    indexCurl = Mathf.Lerp(0.84f, 0.28f, pressOver),
+                    middleCurl = Mathf.Lerp(0.86f, 0.30f, pressOver),
+                    ringCurl = Mathf.Lerp(0.86f, 0.34f, pressOver),
+                    pinkyCurl = Mathf.Lerp(0.86f, 0.38f, pressOver),
+                    fingerSpread = 0.12f
                 };
 
                 L = ArmPose.Lerp(L, mantlePose, _mantleBlend);
                 R = ArmPose.Lerp(R, mantlePose, _mantleBlend);
-                rootOffset.z += Mathf.Lerp(0.07f, -0.04f, pullPhase) * _mantleBlend;
-                rootOffset.y += Mathf.Lerp(0.05f, -0.07f, pullPhase) * _mantleBlend;
+                rootOffset.z += Mathf.Lerp(0.06f, -0.03f, pullPhase) * _mantleBlend;
+                rootOffset.y += (Mathf.Lerp(0.04f, -0.06f, pullPhase) + pressOver * 0.03f) * _mantleBlend;
+                rootEuler.x += (Mathf.Sin(pullPhase * Mathf.PI) * 5.5f) * _mantleBlend;
             }
         }
 
@@ -1010,24 +1184,22 @@ namespace MageArena.Visuals
         {
             switch (action)
             {
-                case FpsCastAnimType.MeleeRight:
                 case FpsCastAnimType.MeleeLeft:
                 {
-                    bool isLeftPunch = action == FpsCastAnimType.MeleeLeft;
-                    // Snappy anticipation (0..0.16) -> explosive punch snap (0.16..0.44) -> smooth recovery (0.44..1.0)
-                    float windup = EvalSmoothBell(t, 0.0f, 0.13f, 0.26f);
-                    float thrust = EvalSnappyBell(t, 0.14f, 0.36f, 1.0f);
+                    // HIT 1: Snappy Left Lead Jab — rapid extension straight FORWARD & UP into center crosshair with pronation!
+                    float windup = EvalSmoothBell(t, 0.0f, 0.11f, 0.22f);
+                    float strike = EvalSnappyBell(t, 0.10f, 0.30f, 1.0f);
 
-                    ArmPose punchPose = new ArmPose
+                    ArmPose jabPose = new ArmPose
                     {
-                        uaForward = 78f,
-                        uaPitch = 30f,
-                        uaRoll = -6f,
-                        faBend = 36f,
-                        faPitch = 34f,
-                        supination = 26f, // Crisp forward boxer jab impact!
-                        wristPitch = -4f,
-                        wristYaw = 12f,
+                        uaForward = 82f,
+                        uaPitch = 24f,
+                        uaRoll = -4f,
+                        faBend = 14f,
+                        faPitch = 36f,
+                        supination = 20f, // Crisp pronated boxer jab (knuckles horizontal on impact!)
+                        wristPitch = 4f,
+                        wristYaw = 8f,
                         thumbCurl = 1.0f,
                         indexCurl = 1.0f,
                         middleCurl = 1.0f,
@@ -1036,43 +1208,210 @@ namespace MageArena.Visuals
                         fingerSpread = 0f
                     };
 
-                    ArmPose offHandGuard = new ArmPose
+                    ArmPose guardR = new ArmPose
                     {
-                        uaForward = 52f,
-                        uaPitch = -32f,
-                        uaRoll = 8f,
-                        faBend = 46f,
-                        faPitch = 16f,
-                        supination = 68f,
-                        wristPitch = 0f,
-                        wristYaw = 4f,
-                        thumbCurl = 0.68f,
-                        indexCurl = 0.72f,
-                        middleCurl = 0.78f,
-                        ringCurl = 0.82f,
-                        pinkyCurl = 0.85f,
+                        uaForward = 54f,
+                        uaPitch = -10f,
+                        uaRoll = 12f,
+                        faBend = 60f,
+                        faPitch = 26f,
+                        supination = 90f,
+                        wristPitch = 2f,
+                        wristYaw = 10f,
+                        thumbCurl = 0.96f,
+                        indexCurl = 0.98f,
+                        middleCurl = 0.98f,
+                        ringCurl = 0.98f,
+                        pinkyCurl = 0.98f,
                         fingerSpread = 0f
                     };
 
-                    if (isLeftPunch)
+                    L.uaForward -= windup * 9f;
+                    L = ArmPose.Lerp(L, jabPose, strike);
+                    R = ArmPose.Lerp(R, guardR, strike * 0.85f);
+                    rootOffset.z += strike * 0.095f - windup * 0.02f;
+                    rootOffset.y += strike * 0.024f;
+                    rootOffset.x -= strike * 0.012f;
+                    rootEuler.y += strike * 5.2f;
+                    rootEuler.z -= strike * 2.0f;
+                    break;
+                }
+
+                case FpsCastAnimType.MeleeRight:
+                {
+                    // HIT 2: Heavy Right Cross — cock back low-right -> explosive full-power drive straight into crosshair!
+                    float windup = EvalSmoothBell(t, 0.0f, 0.16f, 0.30f);
+                    float strike = EvalSnappyBell(t, 0.15f, 0.36f, 1.0f);
+
+                    ArmPose cockR = new ArmPose
                     {
-                        L.uaForward -= windup * 11f;
-                        L.uaPitch -= windup * 5f;
-                        L = ArmPose.Lerp(L, punchPose, thrust);
-                        R = ArmPose.Lerp(R, offHandGuard, thrust * 0.85f);
-                        rootEuler.y += thrust * 4.2f;
-                        rootEuler.z -= thrust * 1.8f;
-                    }
-                    else
+                        uaForward = 40f,
+                        uaPitch = -18f,
+                        uaRoll = 16f,
+                        faBend = 66f,
+                        faPitch = 16f,
+                        supination = 96f,
+                        wristPitch = 0f,
+                        wristYaw = 8f,
+                        thumbCurl = 1.0f,
+                        indexCurl = 1.0f,
+                        middleCurl = 1.0f,
+                        ringCurl = 1.0f,
+                        pinkyCurl = 1.0f,
+                        fingerSpread = 0f
+                    };
+
+                    ArmPose crossPose = new ArmPose
                     {
-                        R.uaForward -= windup * 11f;
-                        R.uaPitch -= windup * 5f;
-                        R = ArmPose.Lerp(R, punchPose, thrust);
-                        L = ArmPose.Lerp(L, offHandGuard, thrust * 0.85f);
-                        rootEuler.y -= thrust * 4.2f;
-                        rootEuler.z += thrust * 1.8f;
-                    }
-                    rootOffset.z += thrust * 0.065f - windup * 0.025f;
+                        uaForward = 86f,
+                        uaPitch = 26f,
+                        uaRoll = -6f,
+                        faBend = 12f,
+                        faPitch = 38f,
+                        supination = 16f, // Full pronated knockout right cross!
+                        wristPitch = 4f,
+                        wristYaw = 10f,
+                        thumbCurl = 1.0f,
+                        indexCurl = 1.0f,
+                        middleCurl = 1.0f,
+                        ringCurl = 1.0f,
+                        pinkyCurl = 1.0f,
+                        fingerSpread = 0f
+                    };
+
+                    ArmPose guardL = new ArmPose
+                    {
+                        uaForward = 52f,
+                        uaPitch = -12f,
+                        uaRoll = 10f,
+                        faBend = 58f,
+                        faPitch = 24f,
+                        supination = 84f,
+                        wristPitch = 2f,
+                        wristYaw = 8f,
+                        thumbCurl = 0.96f,
+                        indexCurl = 0.98f,
+                        middleCurl = 0.98f,
+                        ringCurl = 0.98f,
+                        pinkyCurl = 0.98f,
+                        fingerSpread = 0f
+                    };
+
+                    R = ArmPose.Lerp(R, cockR, windup);
+                    R = ArmPose.Lerp(R, crossPose, strike);
+                    L = ArmPose.Lerp(L, guardL, strike * 0.9f);
+                    rootOffset.z += strike * 0.115f - windup * 0.032f;
+                    rootOffset.y += strike * 0.026f;
+                    rootOffset.x += strike * 0.018f;
+                    rootEuler.y += windup * 3.5f - strike * 7.5f;
+                    rootEuler.z += strike * 2.8f;
+                    break;
+                }
+
+                case FpsCastAnimType.MeleeHookLeft:
+                {
+                    // HIT 3: Sweeping Left Hook — coil out left -> crisp horizontal arc crashing right across eye-line!
+                    float windup = EvalSmoothBell(t, 0.0f, 0.18f, 0.34f);
+                    float swing = EvalSnappyBell(t, 0.16f, 0.42f, 1.0f);
+
+                    ArmPose coilL = new ArmPose
+                    {
+                        uaForward = 36f,
+                        uaPitch = 4f,
+                        uaRoll = -16f,
+                        faBend = 58f,
+                        faPitch = 26f,
+                        supination = 76f,
+                        wristPitch = 2f,
+                        wristYaw = 6f,
+                        thumbCurl = 1.0f,
+                        indexCurl = 1.0f,
+                        middleCurl = 1.0f,
+                        ringCurl = 1.0f,
+                        pinkyCurl = 1.0f,
+                        fingerSpread = 0f
+                    };
+
+                    ArmPose hookL = new ArmPose
+                    {
+                        uaForward = 82f,
+                        uaPitch = 16f,
+                        uaRoll = 18f,
+                        faBend = 66f, // Bent elbow horizontal hook arc at eye-line!
+                        faPitch = 34f,
+                        supination = 82f,
+                        wristPitch = 4f,
+                        wristYaw = 10f,
+                        thumbCurl = 1.0f,
+                        indexCurl = 1.0f,
+                        middleCurl = 1.0f,
+                        ringCurl = 1.0f,
+                        pinkyCurl = 1.0f,
+                        fingerSpread = 0f
+                    };
+
+                    L = ArmPose.Lerp(L, coilL, windup);
+                    L = ArmPose.Lerp(L, hookL, swing);
+                    R.uaPitch -= swing * 10f;
+                    R.uaForward -= swing * 6f;
+                    rootOffset.z += swing * 0.065f;
+                    rootOffset.y += swing * 0.018f;
+                    rootOffset.x += swing * 0.022f - windup * 0.022f;
+                    rootEuler.y += swing * 8.2f - windup * 4.0f;
+                    rootEuler.z -= swing * 3.2f;
+                    break;
+                }
+
+                case FpsCastAnimType.MeleeUppercutRight:
+                {
+                    // HIT 4: Rising Right Uppercut — dip low with upturned fist -> explosive upward scoop through crosshair!
+                    float dip = EvalSmoothBell(t, 0.0f, 0.18f, 0.34f);
+                    float rise = EvalSnappyBell(t, 0.16f, 0.42f, 1.0f);
+
+                    ArmPose dipR = new ArmPose
+                    {
+                        uaForward = 54f,
+                        uaPitch = -26f,
+                        uaRoll = 10f,
+                        faBend = 60f,
+                        faPitch = 6f,
+                        supination = 142f, // Palm up for classic uppercut!
+                        wristPitch = -4f,
+                        wristYaw = 6f,
+                        thumbCurl = 1.0f,
+                        indexCurl = 1.0f,
+                        middleCurl = 1.0f,
+                        ringCurl = 1.0f,
+                        pinkyCurl = 1.0f,
+                        fingerSpread = 0f
+                    };
+
+                    ArmPose upperR = new ArmPose
+                    {
+                        uaForward = 78f,
+                        uaPitch = 32f,
+                        uaRoll = 12f,
+                        faBend = 54f,
+                        faPitch = 44f,
+                        supination = 152f,
+                        wristPitch = 2f,
+                        wristYaw = 10f,
+                        thumbCurl = 1.0f,
+                        indexCurl = 1.0f,
+                        middleCurl = 1.0f,
+                        ringCurl = 1.0f,
+                        pinkyCurl = 1.0f,
+                        fingerSpread = 0f
+                    };
+
+                    R = ArmPose.Lerp(R, dipR, dip);
+                    R = ArmPose.Lerp(R, upperR, rise);
+                    L.uaPitch -= rise * 10f;
+                    L.uaForward -= rise * 6f;
+                    rootOffset.y += rise * 0.055f - dip * 0.038f;
+                    rootOffset.z += rise * 0.072f;
+                    rootEuler.x += dip * 3.0f - rise * 4.5f;
+                    rootEuler.y -= rise * 5.2f;
                     break;
                 }
 
@@ -1201,26 +1540,338 @@ namespace MageArena.Visuals
                     {
                         uaForward = 60f,
                         uaPitch = 14f,
-                        uaRoll = 14f,
-                        faBend = 56f,
-                        faPitch = 34f,
-                        supination = 146f,
-                        wristPitch = -10f,
-                        wristYaw = 14f,
+                        uaRoll = 12f,
+                        faBend = 54f,
+                        faPitch = 30f,
+                        supination = 140f,
+                        wristPitch = -8f,
+                        wristYaw = 10f,
                         thumbCurl = Mathf.Lerp(0.12f, 1.00f, clench),
                         indexCurl = Mathf.Lerp(0.10f, 1.00f, clench),
                         middleCurl = Mathf.Lerp(0.12f, 1.00f, clench),
                         ringCurl = Mathf.Lerp(0.16f, 1.00f, clench),
                         pinkyCurl = Mathf.Lerp(0.20f, 1.00f, clench),
-                        fingerSpread = Mathf.Lerp(0.40f, 0.0f, clench)
+                        fingerSpread = Mathf.Lerp(0.38f, 0.0f, clench)
                     };
 
                     ArmPose selfL = selfR;
-                    selfL.faBend = 50f;
+                    selfL.faBend = 48f;
 
                     R = ArmPose.Lerp(R, selfR, pull);
-                    L = ArmPose.Lerp(L, selfL, pull * 0.72f);
+                    L = ArmPose.Lerp(L, selfL, pull * 0.76f);
                     rootOffset.z -= pull * 0.038f;
+                    break;
+                }
+
+                case FpsCastAnimType.CastHeavyThrow:
+                {
+                    // Weighty arcing lob/hurl (Fireball 3, Firestorm 33, Lava Grenade 133, Magma 233):
+                    // Cock right hand back & low -> whip upward & forward through center with open-palm arc release!
+                    float windup = EvalSmoothBell(t, 0.0f, 0.18f, 0.34f);
+                    float hurl = EvalSnappyBell(t, 0.16f, 0.42f, 1.0f);
+                    float follow = EvalSmoothBell(t, 0.34f, 0.56f, 0.96f);
+
+                    ArmPose cockR = new ArmPose
+                    {
+                        uaForward = 42f,
+                        uaPitch = -24f,
+                        uaRoll = -16f,
+                        faBend = 58f,
+                        faPitch = 12f,
+                        supination = 112f,
+                        wristPitch = -18f,
+                        wristYaw = -12f,
+                        thumbCurl = 0.36f,
+                        indexCurl = 0.42f,
+                        middleCurl = 0.46f,
+                        ringCurl = 0.50f,
+                        pinkyCurl = 0.54f,
+                        fingerSpread = 0.25f
+                    };
+
+                    ArmPose releaseR = new ArmPose
+                    {
+                        uaForward = 80f,
+                        uaPitch = 28f - follow * 14f,
+                        uaRoll = 12f,
+                        faBend = 20f,
+                        faPitch = 30f - follow * 12f,
+                        supination = 56f,
+                        wristPitch = 26f + follow * 18f,
+                        wristYaw = 10f,
+                        thumbCurl = 0.04f,
+                        indexCurl = 0.02f,
+                        middleCurl = 0.04f,
+                        ringCurl = 0.08f,
+                        pinkyCurl = 0.12f,
+                        fingerSpread = 0.88f
+                    };
+
+                    R = ArmPose.Lerp(R, cockR, windup);
+                    R = ArmPose.Lerp(R, releaseR, hurl);
+                    L.uaForward -= hurl * 8f;
+                    L.uaPitch -= hurl * 6f;
+                    rootOffset.z += hurl * 0.072f - windup * 0.03f;
+                    rootOffset.y += hurl * 0.018f - windup * 0.022f;
+                    rootEuler.y += windup * 4.5f - hurl * 5.2f;
+                    rootEuler.z += hurl * 2.4f;
+                    break;
+                }
+
+                case FpsCastAnimType.CastTwinStream:
+                {
+                    // Pressurized dual-palm forward hydro/boiling jet (11, 113):
+                    // Both hands brace tightly forward, wrists extended cleanly, rhythmic twin pressure recoil!
+                    float brace = EvalSnappyBell(t, 0.0f, 0.28f, 1.0f);
+                    float pulseL = Mathf.Sin(t * Mathf.PI * 3.0f) * brace;
+                    float pulseR = -pulseL;
+
+                    ArmPose jetBase = new ArmPose
+                    {
+                        uaForward = 75f,
+                        uaPitch = 14f,
+                        uaRoll = 4f,
+                        faBend = 30f,
+                        faPitch = 26f,
+                        supination = 86f,
+                        wristPitch = 34f,
+                        wristYaw = -4f,
+                        thumbCurl = 0.08f,
+                        indexCurl = 0.06f,
+                        middleCurl = 0.08f,
+                        ringCurl = 0.12f,
+                        pinkyCurl = 0.16f,
+                        fingerSpread = 0.68f
+                    };
+
+                    ArmPose jetL = jetBase;
+                    jetL.uaForward += pulseL * 5f;
+                    jetL.uaPitch += pulseL * 3f;
+                    ArmPose jetR = jetBase;
+                    jetR.uaForward += pulseR * 5f;
+                    jetR.uaPitch += pulseR * 3f;
+
+                    L = ArmPose.Lerp(L, jetL, brace);
+                    R = ArmPose.Lerp(R, jetR, brace);
+                    rootOffset.z += brace * 0.048f;
+                    rootEuler.x -= brace * 2.2f;
+                    break;
+                }
+
+                case FpsCastAnimType.CastWaveSweep:
+                {
+                    // Wide low-to-high ocean heave (111 Tsunami Wave):
+                    // Dip both palms low and wide -> sweep powerfully upward and forward!
+                    float dip = EvalSmoothBell(t, 0.0f, 0.22f, 0.42f);
+                    float heave = EvalSnappyBell(t, 0.20f, 0.50f, 1.0f);
+
+                    ArmPose dipPose = new ArmPose
+                    {
+                        uaForward = 52f,
+                        uaPitch = -30f,
+                        uaRoll = -8f,
+                        faBend = 36f,
+                        faPitch = 6f,
+                        supination = 142f,
+                        wristPitch = -16f,
+                        wristYaw = -10f,
+                        thumbCurl = 0.18f,
+                        indexCurl = 0.20f,
+                        middleCurl = 0.24f,
+                        ringCurl = 0.28f,
+                        pinkyCurl = 0.32f,
+                        fingerSpread = 0.52f
+                    };
+
+                    ArmPose heavePose = new ArmPose
+                    {
+                        uaForward = 78f,
+                        uaPitch = 32f,
+                        uaRoll = 6f,
+                        faBend = 22f,
+                        faPitch = 34f,
+                        supination = 104f,
+                        wristPitch = 28f,
+                        wristYaw = 6f,
+                        thumbCurl = 0.04f,
+                        indexCurl = 0.02f,
+                        middleCurl = 0.04f,
+                        ringCurl = 0.08f,
+                        pinkyCurl = 0.12f,
+                        fingerSpread = 0.90f
+                    };
+
+                    L = ArmPose.Lerp(L, dipPose, dip);
+                    R = ArmPose.Lerp(R, dipPose, dip);
+                    L = ArmPose.Lerp(L, heavePose, heave);
+                    R = ArmPose.Lerp(R, heavePose, heave);
+                    rootOffset.y += heave * 0.042f - dip * 0.045f;
+                    rootOffset.z += heave * 0.065f;
+                    rootEuler.x += dip * 4.5f - heave * 4.0f;
+                    break;
+                }
+
+                case FpsCastAnimType.CastVortexSwirl:
+                {
+                    // Circular conjuring spiral (112 Electric Whirlpool, 223 Fire Tornado):
+                    // Both hands trace opposing harmonic circles then lift upward releasing the vortex!
+                    float active = EvalSmoothBell(t, 0.0f, 0.36f, 1.0f);
+                    float lift = EvalSmoothBell(t, 0.45f, 0.70f, 1.0f);
+                    float ang = t * Mathf.PI * 2.4f;
+                    float sinA = Mathf.Sin(ang);
+                    float cosA = Mathf.Cos(ang);
+
+                    ArmPose swirlL = new ArmPose
+                    {
+                        uaForward = 68f + cosA * 10f,
+                        uaPitch = 8f + sinA * 16f + lift * 18f,
+                        uaRoll = 8f + cosA * 10f,
+                        faBend = 34f - lift * 10f,
+                        faPitch = 24f + sinA * 10f,
+                        supination = 132f + cosA * 22f,
+                        wristPitch = -6f + lift * 20f,
+                        wristYaw = sinA * 12f,
+                        thumbCurl = 0.16f,
+                        indexCurl = 0.14f,
+                        middleCurl = 0.18f,
+                        ringCurl = 0.24f,
+                        pinkyCurl = 0.30f,
+                        fingerSpread = 0.65f
+                    };
+
+                    ArmPose swirlR = swirlL;
+                    swirlR.uaForward = 68f - cosA * 10f;
+                    swirlR.uaPitch = 8f - sinA * 16f + lift * 18f;
+                    swirlR.supination = 132f - cosA * 22f;
+
+                    L = ArmPose.Lerp(L, swirlL, active);
+                    R = ArmPose.Lerp(R, swirlR, active);
+                    rootOffset.y += lift * 0.032f;
+                    rootEuler.z += sinA * 2.5f * active;
+                    break;
+                }
+
+                case FpsCastAnimType.CastHealBlessing:
+                {
+                    // Graceful radiant healing offering (123 LMB Heal Bolt):
+                    // Draw palms gently together facing skyward -> bloom smoothly forward & open!
+                    float cradle = EvalSmoothBell(t, 0.0f, 0.24f, 0.48f);
+                    float bloom = EvalSnappyBell(t, 0.26f, 0.56f, 1.0f);
+
+                    ArmPose cradlePose = new ArmPose
+                    {
+                        uaForward = 64f,
+                        uaPitch = -4f,
+                        uaRoll = 14f,
+                        faBend = 50f,
+                        faPitch = 22f,
+                        supination = 152f,
+                        wristPitch = -12f,
+                        wristYaw = 12f,
+                        thumbCurl = 0.12f,
+                        indexCurl = 0.12f,
+                        middleCurl = 0.16f,
+                        ringCurl = 0.20f,
+                        pinkyCurl = 0.24f,
+                        fingerSpread = 0.28f
+                    };
+
+                    ArmPose bloomPose = new ArmPose
+                    {
+                        uaForward = 72f,
+                        uaPitch = 18f,
+                        uaRoll = -4f,
+                        faBend = 26f,
+                        faPitch = 28f,
+                        supination = 136f,
+                        wristPitch = 14f,
+                        wristYaw = -10f,
+                        thumbCurl = 0.04f,
+                        indexCurl = 0.04f,
+                        middleCurl = 0.06f,
+                        ringCurl = 0.08f,
+                        pinkyCurl = 0.10f,
+                        fingerSpread = 0.72f
+                    };
+
+                    L = ArmPose.Lerp(L, cradlePose, cradle);
+                    R = ArmPose.Lerp(R, cradlePose, cradle);
+                    L = ArmPose.Lerp(L, bloomPose, bloom);
+                    R = ArmPose.Lerp(R, bloomPose, bloom);
+                    rootOffset.y += bloom * 0.028f;
+                    rootOffset.z += bloom * 0.042f - cradle * 0.018f;
+                    break;
+                }
+
+                case FpsCastAnimType.CastIncinerateClap:
+                {
+                    // Explosive two-handed shockwave CLAP (333 Incinerate):
+                    // Sweep arms wide apart (0..0.24) -> slam palms together right at center (0.24..0.42) -> blow back in explosive recoil!
+                    float spread = EvalSmoothBell(t, 0.0f, 0.20f, 0.34f);
+                    float clap = EvalSnappyBell(t, 0.22f, 0.38f, 0.72f);
+                    float blastOut = EvalSmoothBell(t, 0.38f, 0.56f, 1.0f);
+
+                    ArmPose widePose = new ArmPose
+                    {
+                        uaForward = 40f,
+                        uaPitch = 8f,
+                        uaRoll = -16f,
+                        faBend = 26f,
+                        faPitch = 18f,
+                        supination = 72f,
+                        wristPitch = 16f,
+                        wristYaw = -16f,
+                        thumbCurl = 0.06f,
+                        indexCurl = 0.04f,
+                        middleCurl = 0.06f,
+                        ringCurl = 0.10f,
+                        pinkyCurl = 0.14f,
+                        fingerSpread = 0.85f
+                    };
+
+                    ArmPose clapPose = new ArmPose
+                    {
+                        uaForward = 78f,
+                        uaPitch = 14f,
+                        uaRoll = 18f,
+                        faBend = 48f,
+                        faPitch = 28f,
+                        supination = 82f,
+                        wristPitch = 8f,
+                        wristYaw = 14f,
+                        thumbCurl = 0.12f,
+                        indexCurl = 0.08f,
+                        middleCurl = 0.10f,
+                        ringCurl = 0.12f,
+                        pinkyCurl = 0.16f,
+                        fingerSpread = 0.20f
+                    };
+
+                    ArmPose recoilPose = new ArmPose
+                    {
+                        uaForward = 72f,
+                        uaPitch = 22f,
+                        uaRoll = -10f,
+                        faBend = 22f,
+                        faPitch = 30f,
+                        supination = 64f,
+                        wristPitch = 36f,
+                        wristYaw = -12f,
+                        thumbCurl = 0.04f,
+                        indexCurl = 0.02f,
+                        middleCurl = 0.04f,
+                        ringCurl = 0.08f,
+                        pinkyCurl = 0.12f,
+                        fingerSpread = 0.92f
+                    };
+
+                    L = ArmPose.Lerp(L, widePose, spread);
+                    R = ArmPose.Lerp(R, widePose, spread);
+                    L = ArmPose.Lerp(L, clapPose, clap);
+                    R = ArmPose.Lerp(R, clapPose, clap);
+                    L = ArmPose.Lerp(L, recoilPose, blastOut * 0.85f);
+                    R = ArmPose.Lerp(R, recoilPose, blastOut * 0.85f);
+                    rootOffset.z += clap * 0.065f - spread * 0.025f - blastOut * 0.04f;
                     break;
                 }
             }
@@ -1231,7 +1882,7 @@ namespace MageArena.Visuals
             if (_thumbTwitchTimer > 0f)
             {
                 float p = Mathf.Sin((1f - _thumbTwitchTimer / TwitchDuration) * Mathf.PI);
-                leftPose.thumbCurl = Mathf.Clamp01(leftPose.thumbCurl + p * 0.65f);
+                leftPose.thumbCurl = Mathf.Clamp01(leftPose.thumbCurl + p * 0.52f);
             }
 
             if (_indexTwitchTimer > 0f)
@@ -1287,10 +1938,11 @@ namespace MageArena.Visuals
         {
             if (chain == null || binds == null) return;
             float c = Mathf.Clamp01(curl01);
-            // Local +Z is already mirrored between L and R thumb bones, so -Z curls BOTH thumbs cleanly INWARD across the palm!
-            if (chain.Length > 0 && chain[0] != null) chain[0].localRotation = binds[0] * Quaternion.Euler(-16f * c, 18f * c * sideSign, -36f * c);
-            if (chain.Length > 1 && chain[1] != null) chain[1].localRotation = binds[1] * Quaternion.Euler(-22f * c, 0f, -18f * c);
-            if (chain.Length > 2 && chain[2] != null) chain[2].localRotation = binds[2] * Quaternion.Euler(-38f * c, 0f, -8f * c);
+            // Anatomical human thumb opposition & gentle inward flexion across all 3 phalanges
+            // (~72 deg total curl instead of over-bent 120 deg, so fists and Water '1' twitch look natural).
+            if (chain.Length > 0 && chain[0] != null) chain[0].localRotation = binds[0] * Quaternion.Euler(10f * c, -12f * c * sideSign, -22f * c * sideSign);
+            if (chain.Length > 1 && chain[1] != null) chain[1].localRotation = binds[1] * Quaternion.Euler(3f * c, 0f, -24f * c * sideSign);
+            if (chain.Length > 2 && chain[2] != null) chain[2].localRotation = binds[2] * Quaternion.Euler(0f, 0f, -26f * c * sideSign);
         }
 
         private static void ApplyFingerChain(Transform[] chain, Quaternion[] binds, float curl01, float spreadDeg)

@@ -22594,6 +22594,7 @@ MonoBehaviour:
   m_EditorClassIdentifier: MageArena.Runtime::MageArena.World.MultiplayerSpawnPoint
   spawnIndex: 1
   zoneLabel: South-West Approach
+  teamId: 0
 --- !u!1001 &248868231
 PrefabInstance:
   m_ObjectHideFlags: 0
@@ -52620,7 +52621,7 @@ MonoBehaviour:
   cameraTransform: {fileID: 1548886212}
   bodyRenderers: []
   thirdPersonView: 0
-  firstPersonCamLocalPos: {x: 0, y: 1.7, z: 0}
+  firstPersonCamLocalPos: {x: 0, y: 1.52, z: 0}
   thirdPersonCamOffset: {x: 0.45, y: 1.85, z: -3.2}
   cameraLerpSpeed: 12
   footSoleOffset: 0.105
@@ -65796,6 +65797,7 @@ MonoBehaviour:
   m_EditorClassIdentifier: MageArena.Runtime::MageArena.World.MultiplayerSpawnPoint
   spawnIndex: 5
   zoneLabel: North-West Village
+  teamId: 0
 --- !u!43 &715473364
 Mesh:
   m_ObjectHideFlags: 0
@@ -85858,6 +85860,7 @@ MonoBehaviour:
   m_EditorClassIdentifier: MageArena.Runtime::MageArena.World.MultiplayerSpawnPoint
   spawnIndex: 6
   zoneLabel: West Courtyard
+  teamId: 0
 --- !u!1 &944016127
 GameObject:
   m_ObjectHideFlags: 0
@@ -118381,6 +118384,7 @@ MonoBehaviour:
   m_EditorClassIdentifier: MageArena.Runtime::MageArena.World.MultiplayerSpawnPoint
   spawnIndex: 2
   zoneLabel: South-East Approach
+  teamId: 0
 --- !u!1001 &1190136338
 PrefabInstance:
   m_ObjectHideFlags: 0
@@ -154416,7 +154420,7 @@ Transform:
   m_GameObject: {fileID: 1548886211}
   serializedVersion: 2
   m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
-  m_LocalPosition: {x: 0, y: 1.7, z: 0}
+  m_LocalPosition: {x: 0, y: 1.52, z: 0}
   m_LocalScale: {x: 1, y: 1, z: 1}
   m_ConstrainProportionsScale: 0
   m_Children:
@@ -157431,6 +157435,7 @@ MonoBehaviour:
   m_EditorClassIdentifier: MageArena.Runtime::MageArena.World.MultiplayerSpawnPoint
   spawnIndex: 3
   zoneLabel: East Courtyard
+  teamId: 0
 --- !u!1 &1558466679
 GameObject:
   m_ObjectHideFlags: 0
@@ -185274,8 +185279,8 @@ MonoBehaviour:
   slideJumpBoost: 1.1
   standingHeight: 2
   crouchHeight: 1
-  standingCameraY: 1.7
-  crouchCameraY: 0.78
+  standingCameraY: 1.52
+  crouchCameraY: 0.74
   mantleReachDistance: 0.9
   mantleMaxHeight: 2.65
   mantleMinHeight: 0.45
@@ -191041,6 +191046,7 @@ MonoBehaviour:
   m_EditorClassIdentifier: MageArena.Runtime::MageArena.World.MultiplayerSpawnPoint
   spawnIndex: 4
   zoneLabel: North-East Village
+  teamId: 0
 --- !u!43 &1987572964
 Mesh:
   m_ObjectHideFlags: 0

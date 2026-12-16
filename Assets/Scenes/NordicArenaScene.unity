@@ -9812,7 +9812,7 @@ MonoBehaviour:
   cameraTransform: {fileID: 1577274265}
   bodyRenderers: []
   thirdPersonView: 0
-  firstPersonCamLocalPos: {x: 0, y: 1.7, z: 0}
+  firstPersonCamLocalPos: {x: 0, y: 1.52, z: 0}
   thirdPersonCamOffset: {x: 0.45, y: 1.85, z: -3.2}
   cameraLerpSpeed: 12
   footSoleOffset: 0.105
@@ -23694,7 +23694,7 @@ Transform:
   m_GameObject: {fileID: 1577274264}
   serializedVersion: 2
   m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
-  m_LocalPosition: {x: 0, y: 1.7, z: 0}
+  m_LocalPosition: {x: 0, y: 1.52, z: 0}
   m_LocalScale: {x: 1, y: 1, z: 1}
   m_ConstrainProportionsScale: 0
   m_Children:
@@ -38426,8 +38426,8 @@ MonoBehaviour:
   slideJumpBoost: 1.1
   standingHeight: 2
   crouchHeight: 1
-  standingCameraY: 1.7
-  crouchCameraY: 0.78
+  standingCameraY: 1.52
+  crouchCameraY: 0.74
   mantleReachDistance: 0.9
   mantleMaxHeight: 2.65
   mantleMinHeight: 0.45

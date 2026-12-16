@@ -16,10 +16,6 @@ namespace MageArena.UI
         private GameObject _backdrop;
         private RectTransform _pauseCard;
         private RectTransform _settingsCard;
-        private Slider _volumeSlider;
-        private Text _volumeText;
-        private Slider _sensSlider;
-        private Text _sensText;
 
         private bool _isPaused;
         public bool IsPaused => _isPaused;
@@ -32,14 +28,11 @@ namespace MageArena.UI
 
             MenuUiFactory.EnsureEventSystem();
             BuildUI();
-            SyncSettingsUI();
-            GameSettings.OnSettingsChanged += SyncSettingsUI;
             SetPaused(false);
         }
 
         private void OnDestroy()
         {
-            GameSettings.OnSettingsChanged -= SyncSettingsUI;
             if (movement != null) movement.AllowEscapeCursorToggle = true;
             Time.timeScale = 1f;
         }
@@ -87,7 +80,6 @@ namespace MageArena.UI
             if (!_isPaused) return;
             if (_pauseCard != null) _pauseCard.gameObject.SetActive(!open);
             if (_settingsCard != null) _settingsCard.gameObject.SetActive(open);
-            if (open) SyncSettingsUI();
         }
 
         public void ReturnToMainMenu()
@@ -148,28 +140,11 @@ namespace MageArena.UI
             mainMenuBtn.onClick.AddListener(ReturnToMainMenu);
 
             // Centered settings card
-            _settingsCard = MenuUiFactory.CreateSettingsCard(
-                _canvas.transform,
-                out _volumeSlider, out _volumeText,
-                out _sensSlider, out _sensText,
-                out Button resetBtn, out Button closeBtn);
+            _settingsCard = MenuUiFactory.CreateSettingsCard(_canvas.transform, () => ShowSettings(false));
             _settingsCard.anchorMin = new Vector2(0.5f, 0.5f);
             _settingsCard.anchorMax = new Vector2(0.5f, 0.5f);
             _settingsCard.pivot = new Vector2(0.5f, 0.5f);
             _settingsCard.anchoredPosition = Vector2.zero;
-
-            _volumeSlider.onValueChanged.AddListener(v => GameSettings.Volume = v);
-            _sensSlider.onValueChanged.AddListener(v => GameSettings.MouseSensitivity = v);
-            resetBtn.onClick.AddListener(GameSettings.ResetToDefaults);
-            closeBtn.onClick.AddListener(() => ShowSettings(false));
-        }
-
-        private void SyncSettingsUI()
-        {
-            if (_volumeSlider != null) _volumeSlider.SetValueWithoutNotify(GameSettings.Volume);
-            if (_volumeText != null) _volumeText.text = $"{Mathf.RoundToInt(GameSettings.Volume * 100f)}%";
-            if (_sensSlider != null) _sensSlider.SetValueWithoutNotify(GameSettings.MouseSensitivity);
-            if (_sensText != null) _sensText.text = $"{GameSettings.MouseSensitivity:F2}";
         }
     }
 }

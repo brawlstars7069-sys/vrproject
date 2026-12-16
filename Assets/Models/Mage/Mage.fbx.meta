@@ -7,6 +7,11 @@ ModelImporter:
   - first:
       type: UnityEngine:Material
       assembly: UnityEngine.CoreModule
+      name: Mat_Mage_HoodVoid
+    second: {fileID: 2100000, guid: 088676077efd4e34a94674a52f88bf06, type: 2}
+  - first:
+      type: UnityEngine:Material
+      assembly: UnityEngine.CoreModule
       name: Material_0.001
     second: {fileID: 2100000, guid: 55e2acd52c3a1b4418f7add1aeb39467, type: 2}
   - first:

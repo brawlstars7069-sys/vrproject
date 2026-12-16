@@ -17,7 +17,7 @@ namespace MageArena.Visuals
 
         [Header("First / Third Person Toggle (V)")]
         [SerializeField] private bool thirdPersonView = false;
-        [SerializeField] private Vector3 firstPersonCamLocalPos = new Vector3(0f, 1.7f, 0f);
+        [SerializeField] private Vector3 firstPersonCamLocalPos = new Vector3(0f, 1.52f, 0f);
         [SerializeField] private Vector3 thirdPersonCamOffset = new Vector3(0.45f, 1.85f, -3.2f);
         [SerializeField] private float cameraLerpSpeed = 12f;
 
@@ -35,6 +35,10 @@ namespace MageArena.Visuals
         [SerializeField] private float skirtSmoothSpeed = 16f;
 
         private static readonly int SpeedHash = Animator.StringToHash("Speed");
+        private static readonly int MoveXHash = Animator.StringToHash("MoveX");
+        private static readonly int MoveYHash = Animator.StringToHash("MoveY");
+        private static readonly int VerticalVelHash = Animator.StringToHash("VerticalVelocity");
+        private static readonly int MantleProgressHash = Animator.StringToHash("MantleProgress");
         private static readonly int IsGroundedHash = Animator.StringToHash("IsGrounded");
         private static readonly int IsSlidingHash = Animator.StringToHash("IsSliding");
         private static readonly int IsCrouchingHash = Animator.StringToHash("IsCrouching");
@@ -72,6 +76,9 @@ namespace MageArena.Visuals
         {
             if (animator == null || animator.runtimeAnimatorController == null || !animator.enabled) return;
             animator.SetFloat(SpeedHash, speed, 0.08f, Time.deltaTime);
+            animator.SetFloat(MoveXHash, 0f, 0.1f, Time.deltaTime);
+            animator.SetFloat(MoveYHash, speed, 0.08f, Time.deltaTime);
+            animator.SetFloat(VerticalVelHash, grounded ? 0f : -3f, 0.1f, Time.deltaTime);
             animator.SetBool(IsGroundedHash, grounded);
             animator.SetBool(IsSlidingHash, sliding);
             animator.SetBool(IsCrouchingHash, crouching);
@@ -181,7 +188,11 @@ namespace MageArena.Visuals
         private Transform _hips;
         private Transform _spine;
         private Transform _chest;
+        private Transform _head;
         private Transform _leftUpperLeg;
+        private Transform _rightLowerLeg;
+        private float _smoothStrafeBank;
+        private float _smoothLookPitch;
         private Transform _leftFoot;
         private Transform _rightFoot;
         private Transform _leftUpperArm;
@@ -238,7 +249,7 @@ namespace MageArena.Visuals
                     var mats = new Material[orig.Length];
                     for (int i = 0; i < orig.Length; i++)
                     {
-                        bool isRobe = orig[i] != null && (orig[i].name.Contains("Robe") || orig[i].name.Contains("Mage"));
+                        bool isRobe = orig[i] != null && !orig[i].name.Contains("HoodVoid") && (orig[i].name.Contains("Robe") || orig[i].name.Contains("Mage"));
                         mats[i] = isRobe ? blueMat : orig[i];
                     }
                     r.sharedMaterials = mats;
@@ -311,7 +322,9 @@ namespace MageArena.Visuals
                 _hips = animator.GetBoneTransform(HumanBodyBones.Hips);
                 _spine = animator.GetBoneTransform(HumanBodyBones.Spine);
                 _chest = animator.GetBoneTransform(HumanBodyBones.Chest);
+                _head = animator.GetBoneTransform(HumanBodyBones.Head);
                 _leftUpperLeg = animator.GetBoneTransform(HumanBodyBones.LeftUpperLeg);
+                _rightLowerLeg = animator.GetBoneTransform(HumanBodyBones.RightLowerLeg);
                 _leftFoot = animator.GetBoneTransform(HumanBodyBones.LeftFoot);
                 _rightFoot = animator.GetBoneTransform(HumanBodyBones.RightFoot);
                 _leftUpperArm = animator.GetBoneTransform(HumanBodyBones.LeftUpperArm);
@@ -358,17 +371,29 @@ namespace MageArena.Visuals
                 if (_debugPoseOverride != null)
                 {
                     bool isSlide = _debugPoseOverride == "Slide";
-                    animator.SetBool(IsGroundedHash, true);
+                    bool isMantle = _debugPoseOverride == "Mantle";
+                    float dbgSpd = _debugPoseOverride == "Sprint" ? 10.5f : (isSlide ? 12f : 0f);
+                    animator.SetBool(IsGroundedHash, !isMantle);
                     animator.SetBool(IsCrouchingHash, _debugPoseOverride == "Crouch");
                     animator.SetBool(IsSlidingHash, isSlide);
+                    animator.SetBool(IsMantlingHash, isMantle);
                     animator.SetBool(IsChannelingHash, _debugPoseOverride == "CastChannel");
-                    animator.SetFloat(SpeedHash, _debugPoseOverride == "Sprint" ? 10.5f : (isSlide ? 12f : 0f));
+                    animator.SetFloat(SpeedHash, dbgSpd);
+                    animator.SetFloat(MoveXHash, 0f);
+                    animator.SetFloat(MoveYHash, dbgSpd);
+                    animator.SetFloat(VerticalVelHash, 0f);
+                    animator.SetFloat(MantleProgressHash, isMantle ? 0.45f : 0f);
                     _slideBlend = isSlide ? 1f : 0f;
                 }
                 else
                 {
                     MovementState st = movement.CurrentState;
+                    Vector2 localVel = movement.LocalHorizontalVelocity;
                     animator.SetFloat(SpeedHash, movement.HorizontalSpeed, 0.08f, Time.deltaTime);
+                    animator.SetFloat(MoveXHash, localVel.x, 0.09f, Time.deltaTime);
+                    animator.SetFloat(MoveYHash, localVel.y, 0.09f, Time.deltaTime);
+                    animator.SetFloat(VerticalVelHash, movement.VerticalVelocity, 0.06f, Time.deltaTime);
+                    animator.SetFloat(MantleProgressHash, movement.MantleNormalizedProgress);
                     animator.SetBool(IsGroundedHash, movement.IsGrounded);
                     animator.SetBool(IsSlidingHash, st == MovementState.Slide);
                     animator.SetBool(IsCrouchingHash, st == MovementState.Crouch);
@@ -377,6 +402,16 @@ namespace MageArena.Visuals
 
                     float targetSlide = st == MovementState.Slide ? 1f : 0f;
                     _slideBlend = Mathf.Lerp(_slideBlend, targetSlide, 14f * Time.deltaTime);
+
+                    float targetBank = st == MovementState.Mantle || st == MovementState.Slide
+                        ? 0f
+                        : Mathf.Clamp(-localVel.x * 0.65f, -6.5f, 6.5f);
+                    _smoothStrafeBank = Mathf.Lerp(_smoothStrafeBank, targetBank, 9f * Time.deltaTime);
+
+                    float targetPitch = (st == MovementState.Mantle || st == MovementState.Slide)
+                        ? 0f
+                        : Mathf.Clamp(movement.LookPitch * 0.45f, -24f, 24f);
+                    _smoothLookPitch = Mathf.Lerp(_smoothLookPitch, targetPitch, 11f * Time.deltaTime);
                 }
             }
 
@@ -391,6 +426,7 @@ namespace MageArena.Visuals
 
         private void LateUpdate()
         {
+            ApplyLivingSecondaryPosture();
             ApplySlidePoseAndGrounding(instant: false);
             ApplyFlagCarryPose3P();
 
@@ -398,6 +434,27 @@ namespace MageArena.Visuals
             if (_clothPhysics == null)
             {
                 UpdateLegacySkirtAvoidance();
+            }
+        }
+
+        private void ApplyLivingSecondaryPosture()
+        {
+            if (IsRemoteProxy || _debugPoseOverride != null) return;
+
+            // Subtle living aim-pitch tracking & athletic strafe banking so 3P mage looks alive and reactive
+            if (Mathf.Abs(_smoothLookPitch) > 0.25f)
+            {
+                Vector3 rightAxis = transform.right;
+                if (_spine != null) _spine.Rotate(rightAxis, _smoothLookPitch * 0.20f, Space.World);
+                if (_chest != null) _chest.Rotate(rightAxis, _smoothLookPitch * 0.35f, Space.World);
+                if (_head != null) _head.Rotate(rightAxis, _smoothLookPitch * 0.45f, Space.World);
+            }
+
+            if (Mathf.Abs(_smoothStrafeBank) > 0.15f)
+            {
+                Vector3 fwdAxis = transform.forward;
+                if (_spine != null) _spine.Rotate(fwdAxis, _smoothStrafeBank * 0.55f, Space.World);
+                if (_chest != null) _chest.Rotate(fwdAxis, _smoothStrafeBank * 0.45f, Space.World);
             }
         }
 

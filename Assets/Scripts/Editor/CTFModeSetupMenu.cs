@@ -126,6 +126,353 @@ namespace MageArena.EditorTools
             Debug.Log($"[CTFModeSetup] Full PvP CTF setup complete! RedSpawns={redSpawns}, BlueSpawns={blueSpawns}, WavingFlags=2 (Flag.shadergraph), BlueMageRobe ready, CtfFlagManager wired.");
         }
 
+        [MenuItem("MageArena/CTF/Fix Foliage Wind & Player Camera Height")]
+        public static void FixFoliageWindAndPlayerCamera()
+        {
+            // 1. Calm down ALL Idyllic Fantasy Nature vegetation materials & WindControl prefab
+            const float calmWindSpeed = 0.14f;
+            const float calmWindStrength = 0.18f;
+            const float calmWaveScale = 0.45f;
+            const float calmWindVariation = 0.25f;
+
+            int fixedMats = 0;
+            string[] matGuids = AssetDatabase.FindAssets("t:Material", new[] { "Assets/Idyllic Fantasy Nature/Materials" });
+            foreach (string guid in matGuids)
+            {
+                string path = AssetDatabase.GUIDToAssetPath(guid);
+                var mat = AssetDatabase.LoadAssetAtPath<Material>(path);
+                if (mat == null) continue;
+                if (!mat.HasProperty("_Wind_Speed")) continue;
+
+                float curSpeed = mat.GetFloat("_Wind_Speed");
+                // Keep ultra-calm water plants (<= 0.07) untouched; slow down all frantic trees/bushes/grass/reeds!
+                if (curSpeed > 0.07f)
+                {
+                    mat.SetFloat("_Wind_Speed", calmWindSpeed);
+                    if (mat.HasProperty("_WindSpeed")) mat.SetFloat("_WindSpeed", calmWindSpeed);
+                    if (mat.HasProperty("_Wind_Strength")) mat.SetFloat("_Wind_Strength", calmWindStrength);
+                    if (mat.HasProperty("_WindStrength")) mat.SetFloat("_WindStrength", calmWindStrength);
+                    if (mat.HasProperty("_Wave_Scale")) mat.SetFloat("_Wave_Scale", calmWaveScale);
+                    if (mat.HasProperty("_Wind_Variation")) mat.SetFloat("_Wind_Variation", calmWindVariation);
+                    EditorUtility.SetDirty(mat);
+                    fixedMats++;
+                }
+            }
+
+            // Update WindControl.prefab so its OnValidate never overwrites materials back to 1.0!
+            const string windPrefabPath = "Assets/Idyllic Fantasy Nature/Prefabs/Code Related/WindControl.prefab";
+            var windPrefab = AssetDatabase.LoadAssetAtPath<GameObject>(windPrefabPath);
+            if (windPrefab != null)
+            {
+                foreach (var comp in windPrefab.GetComponentsInChildren<MonoBehaviour>(true))
+                {
+                    if (comp == null || comp.GetType().Name != "WindControl") continue;
+                    var wso = new SerializedObject(comp);
+                    var sp = wso.FindProperty("_windSpeed"); if (sp != null) sp.floatValue = calmWindSpeed;
+                    var st = wso.FindProperty("_windStrength"); if (st != null) st.floatValue = calmWindStrength;
+                    var ws = wso.FindProperty("_waveScale"); if (ws != null) ws.floatValue = calmWaveScale;
+                    var wv = wso.FindProperty("_windVariation"); if (wv != null) wv.floatValue = calmWindVariation;
+                    wso.ApplyModifiedProperties();
+                    EditorUtility.SetDirty(comp);
+                    EditorUtility.SetDirty(windPrefab);
+                }
+            }
+
+            // 2. Measure exact Mage Head bone Y in CTF.unity so camera sits cleanly at eye level (not above hood!)
+            var ctfScene = EditorSceneManager.OpenScene(CtfScenePath, OpenSceneMode.Single);
+            float targetEyeY = 1.52f;
+            var ctfPlayer = GameObject.Find("Player");
+            if (ctfPlayer != null)
+            {
+                var anim = ctfPlayer.GetComponentInChildren<Animator>(true);
+                float headLocalY = -1f;
+                if (anim != null && anim.isHuman)
+                {
+                    var head = anim.GetBoneTransform(HumanBodyBones.Head);
+                    if (head != null)
+                    {
+                        headLocalY = head.position.y - ctfPlayer.transform.position.y;
+                    }
+                }
+                var rends = ctfPlayer.GetComponentsInChildren<SkinnedMeshRenderer>(true);
+                float meshTopY = -1f;
+                foreach (var r in rends)
+                {
+                    if (r.gameObject.layer == LayerMask.NameToLayer("Viewmodel")) continue;
+                    meshTopY = Mathf.Max(meshTopY, r.bounds.max.y - ctfPlayer.transform.position.y);
+                }
+                if (headLocalY > 0.8f)
+                {
+                    // Eyes sit right around head bone + 0.04m (well inside the head, below hood peak!)
+                    targetEyeY = Mathf.Clamp(headLocalY + 0.04f, 1.44f, 1.56f);
+                }
+                Debug.Log($"[WindAndCamFix] Measured Mage headBoneLocalY={headLocalY:F3}m, meshTopLocalY={meshTopY:F3}m -> setting exact eye camera Y={targetEyeY:F3}m (was 1.700m).");
+            }
+
+            // 3. Apply exact eye camera height across ALL playable scenes + NetworkMagePlayer.prefab
+            string[] scenesToFix =
+            {
+                "Assets/Scenes/CTF.unity",
+                "Assets/Scenes/NordicFortressScene.unity",
+                "Assets/Scenes/NordicArenaScene.unity"
+            };
+            int scenesUpdated = 0;
+            foreach (string sPath in scenesToFix)
+            {
+                if (!File.Exists(sPath)) continue;
+                var sc = EditorSceneManager.OpenScene(sPath, OpenSceneMode.Single);
+                bool dirty = false;
+
+                // Update any WindControl placed in the scene
+                foreach (var comp in Object.FindObjectsByType<MonoBehaviour>(FindObjectsInactive.Include))
+                {
+                    if (comp == null || comp.GetType().Name != "WindControl") continue;
+                    var wso = new SerializedObject(comp);
+                    var sp = wso.FindProperty("_windSpeed"); if (sp != null) sp.floatValue = calmWindSpeed;
+                    var st = wso.FindProperty("_windStrength"); if (st != null) st.floatValue = calmWindStrength;
+                    var ws = wso.FindProperty("_waveScale"); if (ws != null) ws.floatValue = calmWaveScale;
+                    var wv = wso.FindProperty("_windVariation"); if (wv != null) wv.floatValue = calmWindVariation;
+                    wso.ApplyModifiedProperties();
+                    dirty = true;
+                }
+
+                var player = GameObject.Find("Player");
+                if (player != null && ApplyCameraHeightToPlayer(player, targetEyeY))
+                {
+                    dirty = true;
+                }
+
+                if (dirty)
+                {
+                    EditorSceneManager.MarkSceneDirty(sc);
+                    EditorSceneManager.SaveScene(sc, sPath);
+                    scenesUpdated++;
+                }
+            }
+
+            // Also update NetworkMagePlayer.prefab!
+            const string netPlayerPath = "Assets/Prefabs/NetworkMagePlayer.prefab";
+            var netPrefab = AssetDatabase.LoadAssetAtPath<GameObject>(netPlayerPath);
+            if (netPrefab != null)
+            {
+                var prefabRoot = PrefabUtility.LoadPrefabContents(netPlayerPath);
+                if (ApplyCameraHeightToPlayer(prefabRoot, targetEyeY))
+                {
+                    PrefabUtility.SaveAsPrefabAsset(prefabRoot, netPlayerPath);
+                }
+                PrefabUtility.UnloadPrefabContents(prefabRoot);
+            }
+
+            // Re-open CTF.unity as active scene
+            EditorSceneManager.OpenScene(CtfScenePath, OpenSceneMode.Single);
+            AssetDatabase.SaveAssets();
+            Debug.Log($"[WindAndCamFix] COMPLETE! Fixed {fixedMats} foliage materials + WindControl.prefab (speed={calmWindSpeed}, strength={calmWindStrength}, waveScale={calmWaveScale}) and lowered camera Y to {targetEyeY:F2}m in {scenesUpdated} scenes + NetworkMagePlayer.prefab.");
+        }
+
+        [MenuItem("MageArena/CTF/Inspect & Fix BlossomTree_03 LODs and Colliders")]
+        public static void InspectAndFixBlossomTree03()
+        {
+            const string prefabPath = "Assets/Idyllic Fantasy Nature/Prefabs/BlossomTree_03.prefab";
+            var prefabRoot = PrefabUtility.LoadPrefabContents(prefabPath);
+            if (prefabRoot == null)
+            {
+                Debug.LogError("[BlossomFix] BlossomTree_03.prefab not found!");
+                return;
+            }
+
+            Debug.Log($"[BlossomFix] Inspecting '{prefabRoot.name}' children={prefabRoot.transform.childCount}:");
+            Transform lod0 = null;
+            for (int i = 0; i < prefabRoot.transform.childCount; i++)
+            {
+                var c = prefabRoot.transform.GetChild(i);
+                var mf = c.GetComponent<MeshFilter>();
+                var mr = c.GetComponent<MeshRenderer>();
+                var col = c.GetComponent<Collider>();
+                string bStr = mr != null ? $"boundsCenter={mr.bounds.center} size={mr.bounds.size}" : "noMR";
+                Debug.Log($"  child[{i}] '{c.name}' localPos={c.localPosition} localRot={c.localEulerAngles} localScale={c.localScale} mesh={(mf != null && mf.sharedMesh != null ? mf.sharedMesh.name : "null")} col={(col != null ? col.GetType().Name : "none")} {bStr}");
+                if (c.name.Contains("LOD0")) lod0 = c;
+            }
+
+            if (lod0 != null)
+            {
+                Vector3 targetPos = lod0.localPosition;
+                Quaternion targetRot = lod0.localRotation;
+                Vector3 targetScale = lod0.localScale;
+                bool changed = false;
+
+                for (int i = 0; i < prefabRoot.transform.childCount; i++)
+                {
+                    var c = prefabRoot.transform.GetChild(i);
+                    if (c == lod0) continue;
+                    if (c.name.Contains("LOD"))
+                    {
+                        if (c.localPosition != targetPos || c.localRotation != targetRot || c.localScale != targetScale)
+                        {
+                            Debug.Log($"[BlossomFix] Aligning '{c.name}' from pos={c.localPosition} rot={c.localEulerAngles} scale={c.localScale} -> pos={targetPos} rot={targetRot.eulerAngles} scale={targetScale}");
+                            c.localPosition = targetPos;
+                            c.localRotation = targetRot;
+                            c.localScale = targetScale;
+                            changed = true;
+                        }
+                    }
+                }
+
+                // Compute TRUE trunk XZ center from LOD0's lowest vertices (y in [minY, minY + 1.5m])
+                Vector3 trunkLocalCenter = Vector3.zero;
+                var mf0 = lod0.GetComponent<MeshFilter>();
+                if (mf0 != null && mf0.sharedMesh != null)
+                {
+                    var verts = mf0.sharedMesh.vertices;
+                    Bounds mb = mf0.sharedMesh.bounds;
+                    Vector3 sum = Vector3.zero;
+                    int cnt = 0;
+                    for (int i = 0; i < verts.Length; i++)
+                    {
+                        if (verts[i].y <= mb.min.y + 1.5f)
+                        {
+                            sum += verts[i];
+                            cnt++;
+                        }
+                    }
+                    if (cnt > 0)
+                    {
+                        Vector3 localInLod0 = sum / cnt;
+                        trunkLocalCenter = prefabRoot.transform.InverseTransformPoint(lod0.TransformPoint(localInLod0));
+                    }
+                    Debug.Log($"[BlossomFix] LOD0 true trunk local XZ=({trunkLocalCenter.x:F3}, {trunkLocalCenter.z:F3}) vs canopyBoundsCenter=({mb.center.x:F3}, {mb.center.z:F3})");
+                }
+
+                // Deduplicate CapsuleColliders & snap single trunk CapsuleCollider to true LOD0 trunk base
+                var rootCaps = prefabRoot.GetComponents<CapsuleCollider>();
+                for (int i = 1; i < rootCaps.Length; i++)
+                {
+                    Object.DestroyImmediate(rootCaps[i]);
+                    changed = true;
+                }
+                var mainCap = rootCaps.Length > 0 ? rootCaps[0] : prefabRoot.AddComponent<CapsuleCollider>();
+                mainCap.radius = 0.28f;
+                mainCap.height = 4.6f;
+                mainCap.direction = 1;
+                mainCap.center = new Vector3(trunkLocalCenter.x, 2.3f, trunkLocalCenter.z);
+                changed = true;
+
+                if (changed)
+                {
+                    PrefabUtility.SaveAsPrefabAsset(prefabRoot, prefabPath);
+                    Debug.Log("[BlossomFix] Saved aligned BlossomTree_03.prefab!");
+                }
+            }
+            PrefabUtility.UnloadPrefabContents(prefabRoot);
+
+            // Also check & fix any scene instances of BlossomTree_03 in CTF.unity
+            var scene = EditorSceneManager.OpenScene(CtfScenePath, OpenSceneMode.Single);
+            int sceneFixed = 0;
+            foreach (var root in scene.GetRootGameObjects())
+            {
+                if (!root.name.Contains("BlossomTree_03")) continue;
+                Transform sLod0 = null;
+                for (int i = 0; i < root.transform.childCount; i++)
+                {
+                    if (root.transform.GetChild(i).name.Contains("LOD0")) { sLod0 = root.transform.GetChild(i); break; }
+                }
+                if (sLod0 != null)
+                {
+                    for (int i = 0; i < root.transform.childCount; i++)
+                    {
+                        var c = root.transform.GetChild(i);
+                        if (c != sLod0 && c.name.Contains("LOD"))
+                        {
+                            c.localPosition = sLod0.localPosition;
+                            c.localRotation = sLod0.localRotation;
+                            c.localScale = sLod0.localScale;
+                        }
+                    }
+
+                    // Compute trunk base in root-local space INCLUDING sLod0's localPosition offset!
+                    Vector3 trunkRootLocal = sLod0.localPosition;
+                    var mf0 = sLod0.GetComponent<MeshFilter>();
+                    if (mf0 != null && mf0.sharedMesh != null)
+                    {
+                        var verts = mf0.sharedMesh.vertices;
+                        Bounds mb = mf0.sharedMesh.bounds;
+                        Vector3 sum = Vector3.zero;
+                        int cnt = 0;
+                        for (int i = 0; i < verts.Length; i++)
+                        {
+                            if (verts[i].y <= mb.min.y + 1.5f) { sum += verts[i]; cnt++; }
+                        }
+                        if (cnt > 0)
+                        {
+                            Vector3 inLod0 = sum / cnt;
+                            trunkRootLocal = root.transform.InverseTransformPoint(sLod0.TransformPoint(inLod0));
+                        }
+                    }
+
+                    var caps = root.GetComponents<CapsuleCollider>();
+                    for (int i = 1; i < caps.Length; i++) Object.DestroyImmediate(caps[i]);
+                    var cap = caps.Length > 0 ? caps[0] : root.AddComponent<CapsuleCollider>();
+                    cap.radius = 0.28f;
+                    cap.height = 4.6f;
+                    cap.direction = 1;
+                    cap.center = new Vector3(trunkRootLocal.x, sLod0.localPosition.y + 2.3f, trunkRootLocal.z);
+                    EditorUtility.SetDirty(cap);
+                    EditorUtility.SetDirty(root);
+                    sceneFixed++;
+                    Debug.Log($"[BlossomFix] Fixed '{root.name}': CapsuleCollider worldCenter={cap.bounds.center} (LOD0 worldMRCenter={sLod0.GetComponent<MeshRenderer>()?.bounds.center})");
+                }
+            }
+
+            if (sceneFixed > 0)
+            {
+                EditorSceneManager.MarkSceneDirty(scene);
+                EditorSceneManager.SaveScene(scene, CtfScenePath);
+            }
+            AssetDatabase.SaveAssets();
+            Debug.Log($"[BlossomFix] Scene instances fixed: {sceneFixed}");
+        }
+
+        private static bool ApplyCameraHeightToPlayer(GameObject player, float eyeY)
+        {
+            if (player == null) return false;
+            bool changed = false;
+
+            var mv = player.GetComponent<MageArena.Movement.MageMovementController>();
+            if (mv != null)
+            {
+                var so = new SerializedObject(mv);
+                var standProp = so.FindProperty("standingCameraY");
+                var crouchProp = so.FindProperty("crouchCameraY");
+                if (standProp != null) standProp.floatValue = eyeY;
+                if (crouchProp != null) crouchProp.floatValue = 0.74f;
+                so.ApplyModifiedProperties();
+                EditorUtility.SetDirty(mv);
+                changed = true;
+            }
+
+            var vis = player.GetComponentInChildren<MageVisualSync>(true);
+            if (vis != null)
+            {
+                var vso = new SerializedObject(vis);
+                var fpProp = vso.FindProperty("firstPersonCamLocalPos");
+                if (fpProp != null) fpProp.vector3Value = new Vector3(0f, eyeY, 0f);
+                vso.ApplyModifiedProperties();
+                EditorUtility.SetDirty(vis);
+                changed = true;
+            }
+
+            foreach (var cam in player.GetComponentsInChildren<Camera>(true))
+            {
+                if (cam.name == "Main Camera")
+                {
+                    var lp = cam.transform.localPosition;
+                    cam.transform.localPosition = new Vector3(lp.x, eyeY, lp.z);
+                    EditorUtility.SetDirty(cam.transform);
+                    changed = true;
+                }
+            }
+            return changed;
+        }
+
         private static void BuildBlueMageRobeAssets()
         {
             string blueTexPath = ResDir + "/Tex_Mage_Robe_Blue.png";

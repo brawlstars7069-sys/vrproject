@@ -24,7 +24,7 @@ namespace MageArena.World
         [SerializeField] private RavenFlockManager flock;
 
         [Header("Detection & Reactivity")]
-        [SerializeField] private float startleWalkDistance = 7.5f;
+        [SerializeField] private float startleWalkDistance = 8.5f;
         [SerializeField] private float startleChainRadius = 6.5f;
         [SerializeField] private float minFlightDuration = 7.5f;
         [SerializeField] private float maxFlightDuration = 14.5f;
@@ -39,8 +39,8 @@ namespace MageArena.World
         [Header("Audio")]
         [SerializeField] private AudioClip[] cawClips;
         [SerializeField] private AudioClip[] flyAwayClips;
-        [SerializeField] private float cawVolume = 0.22f;
-        [SerializeField] private float flyAwayVolume = 0.28f;
+        [SerializeField] private float cawVolume = 0.62f;
+        [SerializeField] private float flyAwayVolume = 0.78f;
 
         [Header("Visuals")]
         [SerializeField] private ParticleSystem featherBurst;
@@ -94,9 +94,29 @@ namespace MageArena.World
             }
             _audio.spatialBlend = 1.0f;
             _audio.minDistance = 4f;
-            _audio.maxDistance = 38f;
-            _audio.rolloffMode = AudioRolloffMode.Linear;
+            _audio.maxDistance = 48f;
+            _audio.rolloffMode = AudioRolloffMode.Logarithmic;
+            _audio.dopplerLevel = 0.2f;
+            _audio.spread = 20f;
             _audio.playOnAwake = false;
+
+            // Automatic Resources fallback so ravens ALWAYS have authentic caw & wing-flap one-shots on every map!
+            if (cawClips == null || cawClips.Length == 0 || cawClips[0] == null)
+            {
+                cawClips = new[]
+                {
+                    Resources.Load<AudioClip>("Audio/Ravens/crow1"),
+                    Resources.Load<AudioClip>("Audio/Ravens/crow2"),
+                };
+            }
+            if (flyAwayClips == null || flyAwayClips.Length == 0 || flyAwayClips[0] == null)
+            {
+                flyAwayClips = new[]
+                {
+                    Resources.Load<AudioClip>("Audio/Ravens/flyAway1"),
+                    Resources.Load<AudioClip>("Audio/Ravens/flyAway2"),
+                };
+            }
 
             // Remove any legacy collider/rigidbody from old Unity 4 prefab so arrows/spells don't snag birds weirdly
             var rb = GetComponent<Rigidbody>();
@@ -190,7 +210,9 @@ namespace MageArena.World
             _takeOffTarget = transform.position + away * Random.Range(6f, 10f) + Vector3.up * Random.Range(6.5f, 10.5f);
             _velocity = (away + Vector3.up * 0.9f).normalized * takeOffSpeed;
 
+            // Play BOTH sharp panicked raven caw AND rapid wing-flap burst in 3D space when startled!
             PlayRandomClip(flyAwayClips, flyAwayVolume);
+            PlayRandomClip(cawClips, cawVolume);
             if (featherBurst != null) featherBurst.Play();
 
             EnterState(RavenState.TakeOff);
@@ -251,13 +273,14 @@ namespace MageArena.World
             Vector3 e = transform.eulerAngles;
             transform.rotation = Quaternion.Euler(0f, e.y, 0f);
 
-            // Check player proximity
-            if (flock != null && flock.PlayerTransform != null)
+            // Check closest player proximity (supports singleplayer AND multiplayer!)
+            Transform nearestPlayer = flock != null ? flock.GetClosestPlayerTransform(transform.position) : null;
+            if (nearestPlayer != null)
             {
-                float dist = Vector3.Distance(transform.position, flock.PlayerTransform.position);
+                float dist = Vector3.Distance(transform.position, nearestPlayer.position);
                 if (dist < startleWalkDistance)
                 {
-                    Startle(flock.PlayerTransform.position, propagateToNeighbors: true);
+                    Startle(nearestPlayer.position, propagateToNeighbors: true);
                     return;
                 }
                 else if (dist < startleWalkDistance + 3.0f && _animator != null)
@@ -267,7 +290,7 @@ namespace MageArena.World
                     {
                         _animator.SetTrigger(WorriedHash);
                         // Slowly look toward player
-                        Vector3 lookDir = flock.PlayerTransform.position - transform.position;
+                        Vector3 lookDir = nearestPlayer.position - transform.position;
                         lookDir.y = 0f;
                         if (lookDir.sqrMagnitude > 0.1f)
                         {
@@ -440,11 +463,13 @@ namespace MageArena.World
         private void PlayRandomClip(AudioClip[] clips, float vol)
         {
             if (_audio == null || clips == null || clips.Length == 0) return;
+            float finalVol = vol * MageArena.UI.GameSettings.EffectsVolume;
+            if (finalVol <= 0.0005f) return;
             AudioClip clip = clips[Random.Range(0, clips.Length)];
             if (clip != null)
             {
                 _audio.pitch = Random.Range(0.90f, 1.12f);
-                _audio.PlayOneShot(clip, vol);
+                _audio.PlayOneShot(clip, finalVol);
             }
         }
     }

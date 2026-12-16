@@ -49,8 +49,8 @@ namespace MageArena.Movement
         [Header("Dimensions")]
         [SerializeField] private float standingHeight = 2.0f;
         [SerializeField] private float crouchHeight = 1.0f;
-        [SerializeField] private float standingCameraY = 1.7f;
-        [SerializeField] private float crouchCameraY = 0.78f;
+        [SerializeField] private float standingCameraY = 1.52f;
+        [SerializeField] private float crouchCameraY = 0.74f;
 
         [Header("Mantle / Ledge Climb")]
         [SerializeField] private float mantleReachDistance = 0.9f;
@@ -86,6 +86,7 @@ namespace MageArena.Movement
         private float _activeMantleDuration;
         private float _mantleHeightDiff;
         private Vector3 _mantleStartPos;
+        private Vector3 _mantleWallStandPos;
         private Vector3 _mantleEndPos;
         private float _currentGroundSpeed;
         private Vector3 _smoothedMoveDir;
@@ -108,8 +109,12 @@ namespace MageArena.Movement
 
         public MovementState CurrentState { get; private set; } = MovementState.Idle;
         public float HorizontalSpeed => new Vector3(_horizontalVelocity.x, 0f, _horizontalVelocity.z).magnitude;
+        public Vector2 LocalHorizontalVelocity => new Vector2(Vector3.Dot(_horizontalVelocity, transform.right), Vector3.Dot(_horizontalVelocity, transform.forward));
+        public float VerticalVelocity => _verticalVelocity;
+        public float LookPitch => _pitch;
         public bool IsGrounded => _controller != null && _controller.isGrounded;
         public bool IsMantling => _isMantling;
+        public float MantleNormalizedProgress => _isMantling ? Mathf.Clamp01(_mantleTimer / Mathf.Max(0.05f, _activeMantleDuration)) : 0f;
         public bool IsStunned => _stunTimer > 0f || _tornadoLiftTimer > 0f;
         public bool IsInSelfTornado => _tornadoLiftTimer > 0f;
         public bool IsCursorLocked => _cursorLocked;
@@ -294,7 +299,7 @@ namespace MageArena.Movement
                 return;
             }
 
-            CanMantle = TryFindMantleTarget(out Vector3 mantleTarget);
+            CanMantle = TryFindMantleTarget(out Vector3 mantleTarget, out Vector3 mantleWallStand);
 
             ReadMovementInputs(out Vector2 moveInput, out bool sprintPressed, out bool crouchPressed, out bool crouchHeld, out bool jumpPressed, out bool jumpHeld);
 
@@ -323,7 +328,7 @@ namespace MageArena.Movement
 
             if (CanMantle && jumpHeld)
             {
-                StartMantle(mantleTarget);
+                StartMantle(mantleTarget, mantleWallStand);
                 UpdateCameraFeedback();
                 return;
             }
@@ -333,7 +338,8 @@ namespace MageArena.Movement
                 _coyoteTimer = coyoteTime;
                 if (_verticalVelocity < 0f)
                 {
-                    _verticalVelocity = -2f;
+                    // Keep sufficient downward stick force on slopes/stairs so sprinting down 26-35° ramps never detaches
+                    _verticalVelocity = -Mathf.Max(3.5f, HorizontalSpeed * 0.85f);
                 }
             }
             else
@@ -532,9 +538,28 @@ namespace MageArena.Movement
 
         private void ApplyGravityAndMove()
         {
+            bool wasGroundedBeforeMove = IsGrounded && _verticalVelocity <= 0.1f;
+
             _verticalVelocity += gravity * Time.deltaTime;
             Vector3 velocity = _horizontalVelocity + _externalPullVelocity + Vector3.up * _verticalVelocity;
             _controller.Move(velocity * Time.deltaTime);
+
+            // Smooth slope/stair descent snap: prevents bouncing or losing grounded state when running down stairs
+            if (wasGroundedBeforeMove && !IsGrounded && _verticalVelocity <= 0f)
+            {
+                float snapCheckDist = _controller.stepOffset + 0.25f;
+                Vector3 rayStart = transform.position + Vector3.up * (_controller.radius + 0.05f);
+                if (Physics.SphereCast(rayStart, _controller.radius * 0.85f, Vector3.down, out RaycastHit hit, snapCheckDist, obstacleMask, QueryTriggerInteraction.Ignore))
+                {
+                    float minWalkableY = Mathf.Cos(_controller.slopeLimit * Mathf.Deg2Rad);
+                    if (hit.normal.y >= minWalkableY && hit.distance > 0.01f)
+                    {
+                        _controller.Move(Vector3.down * (hit.distance + 0.02f));
+                        _verticalVelocity = -Mathf.Max(3.5f, HorizontalSpeed * 0.85f);
+                    }
+                }
+            }
+
             _externalPullVelocity = Vector3.MoveTowards(_externalPullVelocity, Vector3.zero, 18f * Time.deltaTime);
         }
 
@@ -578,9 +603,10 @@ namespace MageArena.Movement
             return !Physics.CheckCapsule(bottom, top, radius, obstacleMask, QueryTriggerInteraction.Ignore);
         }
 
-        private bool TryFindMantleTarget(out Vector3 targetPos)
+        private bool TryFindMantleTarget(out Vector3 targetPos, out Vector3 wallStandPos)
         {
             targetPos = Vector3.zero;
+            wallStandPos = transform.position;
             if (_isMantling) return false;
 
             Vector3 originLow = transform.position + Vector3.up * mantleMinHeight;
@@ -594,8 +620,23 @@ namespace MageArena.Movement
                 return false;
             }
 
-            Vector3 ledgeRayStart = transform.position + Vector3.up * mantleMaxHeight + transform.forward * (mantleReachDistance * 0.85f);
-            if (!Physics.Raycast(ledgeRayStart, Vector3.down, out RaycastHit topHit, mantleMaxHeight - mantleMinHeight + 0.2f, obstacleMask, QueryTriggerInteraction.Ignore))
+            Vector3 wallNormalXZ = new Vector3(wallHit.normal.x, 0f, wallHit.normal.z);
+            if (wallNormalXZ.sqrMagnitude < 0.001f) wallNormalXZ = -transform.forward;
+            wallNormalXZ.Normalize();
+
+            // Stand cleanly OUTSIDE the wall face during the vertical pull-up so the body never clips into geometry!
+            float standoff = _controller.radius + 0.14f;
+            wallStandPos = new Vector3(
+                wallHit.point.x + wallNormalXZ.x * standoff,
+                transform.position.y,
+                wallHit.point.z + wallNormalXZ.z * standoff);
+
+            Vector3 ledgeRayStart = new Vector3(
+                wallHit.point.x - wallNormalXZ.x * 0.28f,
+                transform.position.y + mantleMaxHeight,
+                wallHit.point.z - wallNormalXZ.z * 0.28f);
+
+            if (!Physics.Raycast(ledgeRayStart, Vector3.down, out RaycastHit topHit, mantleMaxHeight - mantleMinHeight + 0.25f, obstacleMask, QueryTriggerInteraction.Ignore))
             {
                 return false;
             }
@@ -611,7 +652,7 @@ namespace MageArena.Movement
                 return false;
             }
 
-            Vector3 candidate = topHit.point + Vector3.up * 0.05f;
+            Vector3 candidate = topHit.point + Vector3.up * 0.04f;
             float r = _controller.radius * 0.9f;
             Vector3 p1 = candidate + Vector3.up * r;
             Vector3 p2 = candidate + Vector3.up * (standingHeight - r);
@@ -624,7 +665,7 @@ namespace MageArena.Movement
             return true;
         }
 
-        private void StartMantle(Vector3 targetPos)
+        private void StartMantle(Vector3 targetPos, Vector3 wallStandPos)
         {
             _isMantling = true;
             _isSliding = false;
@@ -632,6 +673,7 @@ namespace MageArena.Movement
             _isSprinting = false;
             _mantleTimer = 0f;
             _mantleStartPos = transform.position;
+            _mantleWallStandPos = wallStandPos;
             _mantleEndPos = targetPos;
             _mantleHeightDiff = Mathf.Max(0f, targetPos.y - transform.position.y);
 
@@ -660,30 +702,35 @@ namespace MageArena.Movement
             _mantleTimer += Time.deltaTime;
             float t = Mathf.Clamp01(_mantleTimer / Mathf.Max(0.05f, _activeMantleDuration));
 
+            float settleT = Mathf.Clamp01(t / 0.16f);
             float verticalT;
-            float forwardT;
+            float stepOverT;
 
             if (_mantleHeightDiff <= 1.25f)
             {
-                // Knee-height: quick, smooth vault
-                verticalT = Mathf.Clamp01(t / 0.65f);
-                forwardT = Mathf.Clamp01((t - 0.2f) / 0.8f);
+                // Knee-height vault: crisp vertical lift outside wall (0..0.56), then smooth step onto ledge (0.50..1.0)
+                verticalT = Mathf.Clamp01(t / 0.56f);
+                stepOverT = Mathf.Clamp01((t - 0.48f) / 0.52f);
             }
             else
             {
-                // Head/high ledge: brief hang on straight arms (0..0.18), slow pull-up (0.18..0.78), then step onto ledge (0.72..1.0)
-                verticalT = Mathf.Clamp01((t - 0.16f) / 0.62f);
-                forwardT = Mathf.Clamp01((t - 0.70f) / 0.30f);
+                // Head/high ledge: lock grip outside wall (0..0.14), athletic pull straight UP outside wall (0.14..0.72),
+                // then step cleanly over the lip onto the top surface (0.68..1.0) — zero wall clipping, zero levitation!
+                verticalT = Mathf.Clamp01((t - 0.14f) / 0.58f);
+                stepOverT = Mathf.Clamp01((t - 0.68f) / 0.32f);
             }
 
+            float settleSmooth = settleT * settleT * (3f - 2f * settleT);
             float verticalSmooth = verticalT * verticalT * (3f - 2f * verticalT);
-            float forwardSmooth = forwardT * forwardT * (3f - 2f * forwardT);
+            float stepOverSmooth = stepOverT * stepOverT * (3f - 2f * stepOverT);
 
+            Vector3 startXZ = new Vector3(_mantleStartPos.x, 0f, _mantleStartPos.z);
+            Vector3 wallXZ = new Vector3(_mantleWallStandPos.x, 0f, _mantleWallStandPos.z);
+            Vector3 endXZ = new Vector3(_mantleEndPos.x, 0f, _mantleEndPos.z);
+
+            Vector3 climbXZ = Vector3.Lerp(startXZ, wallXZ, settleSmooth);
+            Vector3 xz = Vector3.Lerp(climbXZ, endXZ, stepOverSmooth);
             float y = Mathf.Lerp(_mantleStartPos.y, _mantleEndPos.y, verticalSmooth);
-            Vector3 xz = Vector3.Lerp(
-                new Vector3(_mantleStartPos.x, 0f, _mantleStartPos.z),
-                new Vector3(_mantleEndPos.x, 0f, _mantleEndPos.z),
-                forwardSmooth);
 
             Vector3 nextPos = new Vector3(xz.x, y, xz.z);
             _controller.enabled = false;

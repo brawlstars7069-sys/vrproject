@@ -161,6 +161,10 @@ namespace MageArena.Multiplayer
                 }
             }
             if (fpsArms == null) fpsArms = GetComponentInChildren<MageFPSArmsController>(true);
+            if (GetComponent<MageArena.Audio.MageFootstepAudio>() == null)
+            {
+                gameObject.AddComponent<MageArena.Audio.MageFootstepAudio>();
+            }
         }
 
         private void ConfigureLocalOwner()

@@ -31,6 +31,7 @@ MonoBehaviour:
   lmbTrinityWaterDamage: 15
   lmbTrinityStormDamage: 20
   lmbTrinityFlameDamage: 10
+  lmbHealAmount: 30
   lmbProjectileSpeed: 32
   lmbRange: 42
   lmbRadius: 1
@@ -87,8 +88,8 @@ MonoBehaviour:
   rmbCleanseSlows: 1
   lmbCastVfxPrefab: {fileID: 0}
   lmbProjectileVfxPrefab: {fileID: 0}
-  lmbHitVfxPrefab: {fileID: 0}
-  rmbCastVfxPrefab: {fileID: 0}
+  lmbHitVfxPrefab: {fileID: 7220557158256208041, guid: de0a0adf265f2204f8e0bedafc09f2e0, type: 3}
+  rmbCastVfxPrefab: {fileID: 3365728064505314981, guid: 6b4f9da3586e8a8478c707d3bebe7b9f, type: 3}
   lmbCastSfx: {fileID: 8300000, guid: fb410766922bcd649b103f33839c4dd8, type: 3}
   lmbHitSfx: {fileID: 8300000, guid: 0519b0102ab1e6449a5071c040cc30de, type: 3}
   lmbLoopSfx: {fileID: 0}

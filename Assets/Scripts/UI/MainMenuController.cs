@@ -2,6 +2,7 @@ using UnityEngine;
 using UnityEngine.InputSystem;
 using UnityEngine.SceneManagement;
 using UnityEngine.UI;
+using MageArena.Audio;
 
 namespace MageArena.UI
 {
@@ -20,10 +21,6 @@ namespace MageArena.UI
         private RectTransform _mainPanel;
         private RectTransform _mapSelectPanel;
         private RectTransform _settingsPanel;
-        private Slider _volumeSlider;
-        private Text _volumeText;
-        private Slider _sensSlider;
-        private Text _sensText;
         private InputField _nicknameInput;
         private MultiplayerMenuUI _multiplayerUi;
 
@@ -48,13 +45,11 @@ namespace MageArena.UI
 
             MenuUiFactory.EnsureEventSystem();
             BuildUI();
-            SyncSettingsUI();
-            GameSettings.OnSettingsChanged += SyncSettingsUI;
+            GameMusicPlayer.PlayMainMenuMusic();
         }
 
         private void OnDestroy()
         {
-            GameSettings.OnSettingsChanged -= SyncSettingsUI;
         }
 
         private void Update()
@@ -84,7 +79,6 @@ namespace MageArena.UI
             if (_mainPanel != null) _mainPanel.gameObject.SetActive(!open);
             if (_settingsPanel != null) _settingsPanel.gameObject.SetActive(open);
             if (_mapSelectPanel != null && open) _mapSelectPanel.gameObject.SetActive(false);
-            if (open) SyncSettingsUI();
         }
 
         public void ShowMapSelect(bool open)
@@ -102,6 +96,7 @@ namespace MageArena.UI
         public void LoadSoloMap(string sceneName)
         {
             Time.timeScale = 1f;
+            GameMusicPlayer.StopMusic();
             SceneManager.LoadScene(string.IsNullOrEmpty(sceneName) ? gameSceneName : sceneName);
         }
 
@@ -182,22 +177,11 @@ namespace MageArena.UI
             quitBtn.onClick.AddListener(OnQuitClicked);
 
             // --- Left-center settings card ---
-            _settingsPanel = MenuUiFactory.CreateSettingsCard(
-                _canvas.transform,
-                out _volumeSlider, out _volumeText,
-                out _sensSlider, out _sensText,
-                out Button resetBtn, out Button closeBtn);
-
+            _settingsPanel = MenuUiFactory.CreateSettingsCard(_canvas.transform, () => ShowSettings(false));
             _settingsPanel.anchorMin = new Vector2(0f, 0.5f);
             _settingsPanel.anchorMax = new Vector2(0f, 0.5f);
             _settingsPanel.pivot = new Vector2(0f, 0.5f);
             _settingsPanel.anchoredPosition = new Vector2(115f, 0f);
-
-            _volumeSlider.onValueChanged.AddListener(v => GameSettings.Volume = v);
-            _sensSlider.onValueChanged.AddListener(v => GameSettings.MouseSensitivity = v);
-            resetBtn.onClick.AddListener(GameSettings.ResetToDefaults);
-            closeBtn.onClick.AddListener(() => ShowSettings(false));
-
             _settingsPanel.gameObject.SetActive(false);
 
             // --- Left-center Map Selection Card (opened by "Играть") ---
@@ -283,14 +267,6 @@ namespace MageArena.UI
             }
             tex.Apply();
             return Sprite.Create(tex, new Rect(0, 0, w, 1), new Vector2(0.5f, 0.5f));
-        }
-
-        private void SyncSettingsUI()
-        {
-            if (_volumeSlider != null) _volumeSlider.SetValueWithoutNotify(GameSettings.Volume);
-            if (_volumeText != null) _volumeText.text = $"{Mathf.RoundToInt(GameSettings.Volume * 100f)}%";
-            if (_sensSlider != null) _sensSlider.SetValueWithoutNotify(GameSettings.MouseSensitivity);
-            if (_sensText != null) _sensText.text = $"{GameSettings.MouseSensitivity:F2}";
         }
     }
 }

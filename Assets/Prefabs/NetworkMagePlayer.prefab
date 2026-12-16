@@ -142,7 +142,7 @@ MonoBehaviour:
   cameraTransform: {fileID: 3564876327393863763}
   bodyRenderers: []
   thirdPersonView: 0
-  firstPersonCamLocalPos: {x: 0, y: 1.7, z: 0}
+  firstPersonCamLocalPos: {x: 0, y: 1.52, z: 0}
   thirdPersonCamOffset: {x: 0.45, y: 1.85, z: -3.2}
   cameraLerpSpeed: 12
   footSoleOffset: 0.105
@@ -193,6 +193,7 @@ MonoBehaviour:
   windDirection: {x: 0.75, y: 0, z: 0.66}
   thighRadius: 0.095
   shinRadius: 0.08
+  kneeRadius: 0.145
   torsoRadius: 0.155
   skirtNodeRadius: 0.024
   sleeveNodeRadius: 0.022
@@ -404,6 +405,7 @@ GameObject:
   - component: {fileID: 6767432284652523073}
   - component: {fileID: 2786596386876716043}
   - component: {fileID: 6102558431968342814}
+  - component: {fileID: 2136944862211026679}
   m_Layer: 2
   m_Name: NetworkMagePlayer
   m_TagString: Player
@@ -486,8 +488,8 @@ MonoBehaviour:
   slideJumpBoost: 1.1
   standingHeight: 2
   crouchHeight: 1
-  standingCameraY: 1.7
-  crouchCameraY: 0.78
+  standingCameraY: 1.52
+  crouchCameraY: 0.74
   mantleReachDistance: 0.9
   mantleMaxHeight: 2.65
   mantleMinHeight: 0.45
@@ -587,6 +589,26 @@ MonoBehaviour:
   audioListener: {fileID: 0}
   viewmodelCamera: {fileID: 0}
   fpsArms: {fileID: 0}
+--- !u!114 &2136944862211026679
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 704651276784899528}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 30d9ed7a122a6c44bb06b14a80291f0a, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: MageArena.Runtime::MageArena.Audio.MageFootstepAudio
+  walkStrideDist: 2.85
+  sprintStrideDist: 3.15
+  crouchStrideDist: 2.4
+  walkVolume: 0.16
+  sprintVolume: 0.25
+  crouchVolume: 0.09
+  landVolume: 0.24
+  slideVolume: 0.18
 --- !u!1 &769683259705330030
 GameObject:
   m_ObjectHideFlags: 0
@@ -2139,6 +2161,7 @@ SkinnedMeshRenderer:
   m_RendererPriority: 0
   m_Materials:
   - {fileID: 2100000, guid: 3b1a732ed36515f4db3fa6d360eaf78a, type: 2}
+  - {fileID: 2100000, guid: 088676077efd4e34a94674a52f88bf06, type: 2}
   m_StaticBatchInfo:
     firstSubMesh: 0
     subMeshCount: 0
@@ -3384,7 +3407,7 @@ Transform:
   m_GameObject: {fileID: 6849433675700746341}
   serializedVersion: 2
   m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
-  m_LocalPosition: {x: 0, y: 1.7, z: 0}
+  m_LocalPosition: {x: 0, y: 1.52, z: 0}
   m_LocalScale: {x: 1, y: 1, z: 1}
   m_ConstrainProportionsScale: 0
   m_Children:

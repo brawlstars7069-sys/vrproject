@@ -189,17 +189,14 @@ namespace MageArena.UI
             return btn;
         }
 
-        public static RectTransform CreateSettingsCard(
-            Transform parent, out Slider volumeSlider, out Text volumeValueText,
-            out Slider sensSlider, out Text sensValueText,
-            out Button resetBtn, out Button closeBtn)
+        public static RectTransform CreateSettingsCard(Transform parent, System.Action onClose)
         {
             var card = CreatePanel(parent, "SettingsPanel", PanelBg, withBorder: true);
-            card.sizeDelta = new Vector2(460f, 360f);
+            card.sizeDelta = new Vector2(490f, 590f);
 
             var layout = card.gameObject.AddComponent<VerticalLayoutGroup>();
-            layout.padding = new RectOffset(32, 32, 28, 28);
-            layout.spacing = 14f;
+            layout.padding = new RectOffset(30, 30, 22, 22);
+            layout.spacing = 10f;
             layout.childAlignment = TextAnchor.UpperCenter;
             layout.childControlWidth = true;
             layout.childControlHeight = false;
@@ -207,39 +204,140 @@ namespace MageArena.UI
             layout.childForceExpandHeight = false;
 
             var title = CreateText(card, "Title", "НАСТРОЙКИ", 26, AccentGold, TextAnchor.MiddleLeft, FontStyle.Bold);
-            title.rectTransform.sizeDelta = new Vector2(0f, 36f);
+            title.rectTransform.sizeDelta = new Vector2(0f, 34f);
+
+            // Tabs Row: Звук и управление | Графика
+            var tabRow = new GameObject("TabRow", typeof(RectTransform), typeof(HorizontalLayoutGroup));
+            tabRow.transform.SetParent(card, false);
+            tabRow.GetComponent<RectTransform>().sizeDelta = new Vector2(0f, 40f);
+            var tabHlg = tabRow.GetComponent<HorizontalLayoutGroup>();
+            tabHlg.spacing = 10f;
+            tabHlg.childControlWidth = true;
+            tabHlg.childControlHeight = true;
+            tabHlg.childForceExpandWidth = true;
+
+            var audioTabBtn = CreateCompactButton(tabRow.transform, "AudioTabBtn", "Звук и управление", true);
+            var graphicsTabBtn = CreateCompactButton(tabRow.transform, "GraphicsTabBtn", "Графика", false);
 
             CreateDivider(card, "Divider", new Color(AccentGold.r, AccentGold.g, AccentGold.b, 0.35f), 2f);
 
-            // --- Volume row ---
-            CreateSliderRow(
-                card, "Громкость", 0f, 1f, GameSettings.Volume,
-                out volumeSlider, out volumeValueText);
+            // --- Page 1: Audio & Controls ---
+            var audioPage = CreateSettingsPage(card, "AudioPage", 370f);
+            CreateSliderRow(audioPage.transform, "Общая громкость", 0f, 1f, GameSettings.Volume, out var volumeSlider, out var volumeText);
+            CreateSliderRow(audioPage.transform, "Громкость эффектов", 0f, 1f, GameSettings.EffectsVolume, out var effectsSlider, out var effectsText);
+            CreateSliderRow(audioPage.transform, "Громкость фона", 0f, 1f, GameSettings.AmbientVolume, out var ambientSlider, out var ambientText);
+            CreateSliderRow(audioPage.transform, "Громкость музыки", 0f, 1f, GameSettings.MusicVolume, out var musicSlider, out var musicText);
+            CreateSliderRow(audioPage.transform, "Чувствительность мыши", GameSettings.MinSensitivity, GameSettings.MaxSensitivity, GameSettings.MouseSensitivity, out var sensSlider, out var sensText);
 
-            // --- Sensitivity row ---
-            CreateSliderRow(
-                card, "Чувствительность мыши", GameSettings.MinSensitivity, GameSettings.MaxSensitivity, GameSettings.MouseSensitivity,
-                out sensSlider, out sensValueText);
-
-            // Spacer
-            var spacer = new GameObject("Spacer", typeof(RectTransform));
-            spacer.transform.SetParent(card, false);
-            spacer.GetComponent<RectTransform>().sizeDelta = new Vector2(0f, 14f);
+            // --- Page 2: Graphics ---
+            var graphicsPage = CreateSettingsPage(card, "GraphicsPage", 370f);
+            CreateSelectorRow(graphicsPage.transform, "Разрешение экрана", out var resPrevBtn, out var resNextBtn, out var resValueText);
+            CreateSelectorRow(graphicsPage.transform, "Ограничение FPS", out var fpsPrevBtn, out var fpsNextBtn, out var fpsLimitValueText);
+            CreateToggleRow(graphicsPage.transform, "Показывать FPS", out var showFpsToggleBtn, out var showFpsBtnText, out var showFpsBtnImg);
 
             // Bottom buttons row
             var btnRow = new GameObject("ButtonRow", typeof(RectTransform), typeof(HorizontalLayoutGroup));
             btnRow.transform.SetParent(card, false);
-            btnRow.GetComponent<RectTransform>().sizeDelta = new Vector2(0f, 52f);
+            btnRow.GetComponent<RectTransform>().sizeDelta = new Vector2(0f, 48f);
             var hlg = btnRow.GetComponent<HorizontalLayoutGroup>();
             hlg.spacing = 14f;
             hlg.childControlWidth = true;
             hlg.childControlHeight = true;
             hlg.childForceExpandWidth = true;
 
-            resetBtn = CreateCompactButton(btnRow.transform, "ResetButton", "Сбросить", false);
-            closeBtn = CreateCompactButton(btnRow.transform, "CloseButton", "Назад", true);
+            var resetBtn = CreateCompactButton(btnRow.transform, "ResetButton", "Сбросить", false);
+            var closeBtn = CreateCompactButton(btnRow.transform, "CloseButton", "Назад", true);
+
+            var ctrl = card.gameObject.AddComponent<SettingsPanelController>();
+            ctrl.Initialize(
+                audioTabBtn, graphicsTabBtn,
+                audioPage, graphicsPage,
+                volumeSlider, volumeText,
+                effectsSlider, effectsText,
+                ambientSlider, ambientText,
+                musicSlider, musicText,
+                sensSlider, sensText,
+                resPrevBtn, resNextBtn, resValueText,
+                fpsPrevBtn, fpsNextBtn, fpsLimitValueText,
+                showFpsToggleBtn, showFpsBtnText, showFpsBtnImg,
+                resetBtn, closeBtn, onClose);
 
             return card;
+        }
+
+        private static GameObject CreateSettingsPage(Transform parent, string name, float height)
+        {
+            var page = new GameObject(name, typeof(RectTransform), typeof(VerticalLayoutGroup));
+            page.transform.SetParent(parent, false);
+            page.GetComponent<RectTransform>().sizeDelta = new Vector2(0f, height);
+            var vlg = page.GetComponent<VerticalLayoutGroup>();
+            vlg.spacing = 10f;
+            vlg.childAlignment = TextAnchor.UpperCenter;
+            vlg.childControlWidth = true;
+            vlg.childControlHeight = false;
+            vlg.childForceExpandWidth = true;
+            vlg.childForceExpandHeight = false;
+            return page;
+        }
+
+        private static void CreateSelectorRow(
+            Transform parent, string labelText,
+            out Button prevBtn, out Button nextBtn, out Text valueText)
+        {
+            var container = new GameObject(labelText + "_Row", typeof(RectTransform), typeof(VerticalLayoutGroup));
+            container.transform.SetParent(parent, false);
+            container.GetComponent<RectTransform>().sizeDelta = new Vector2(0f, 76f);
+            var vlg = container.GetComponent<VerticalLayoutGroup>();
+            vlg.spacing = 6f;
+            vlg.childControlWidth = true;
+            vlg.childControlHeight = false;
+            vlg.childForceExpandWidth = true;
+
+            var lbl = CreateText(container.transform, "Label", labelText, 19, TextPrimary, TextAnchor.MiddleLeft);
+            lbl.rectTransform.sizeDelta = new Vector2(0f, 24f);
+
+            var row = new GameObject("Controls", typeof(RectTransform), typeof(HorizontalLayoutGroup));
+            row.transform.SetParent(container.transform, false);
+            row.GetComponent<RectTransform>().sizeDelta = new Vector2(0f, 40f);
+            var hlg = row.GetComponent<HorizontalLayoutGroup>();
+            hlg.spacing = 8f;
+            hlg.childControlWidth = true;
+            hlg.childControlHeight = true;
+            hlg.childForceExpandWidth = false;
+
+            prevBtn = CreateCompactButton(row.transform, "PrevBtn", "<", false);
+            prevBtn.gameObject.AddComponent<LayoutElement>().preferredWidth = 52f;
+
+            var valBox = CreatePanel(row.transform, "ValueBox", new Color(0.08f, 0.11f, 0.17f, 0.92f), true);
+            valBox.gameObject.AddComponent<LayoutElement>().flexibleWidth = 1f;
+            valueText = CreateText(valBox, "Value", "", 18, AccentArcane, TextAnchor.MiddleCenter, FontStyle.Bold);
+            valueText.rectTransform.anchorMin = Vector2.zero;
+            valueText.rectTransform.anchorMax = Vector2.one;
+
+            nextBtn = CreateCompactButton(row.transform, "NextBtn", ">", false);
+            nextBtn.gameObject.AddComponent<LayoutElement>().preferredWidth = 52f;
+        }
+
+        private static void CreateToggleRow(
+            Transform parent, string labelText,
+            out Button toggleBtn, out Text btnText, out Image btnImg)
+        {
+            var row = new GameObject(labelText + "_Row", typeof(RectTransform), typeof(HorizontalLayoutGroup));
+            row.transform.SetParent(parent, false);
+            row.GetComponent<RectTransform>().sizeDelta = new Vector2(0f, 48f);
+            var hlg = row.GetComponent<HorizontalLayoutGroup>();
+            hlg.spacing = 12f;
+            hlg.childControlWidth = true;
+            hlg.childControlHeight = true;
+            hlg.childForceExpandWidth = false;
+
+            var lbl = CreateText(row.transform, "Label", labelText, 19, TextPrimary, TextAnchor.MiddleLeft);
+            lbl.gameObject.AddComponent<LayoutElement>().flexibleWidth = 1f;
+
+            toggleBtn = CreateCompactButton(row.transform, "ToggleBtn", "Выкл", false);
+            toggleBtn.gameObject.AddComponent<LayoutElement>().preferredWidth = 130f;
+            btnText = toggleBtn.GetComponentInChildren<Text>();
+            btnImg = toggleBtn.GetComponent<Image>();
         }
 
         private static void CreateSliderRow(
@@ -248,9 +346,9 @@ namespace MageArena.UI
         {
             var container = new GameObject(labelText + "_Row", typeof(RectTransform), typeof(VerticalLayoutGroup));
             container.transform.SetParent(parent, false);
-            container.GetComponent<RectTransform>().sizeDelta = new Vector2(0f, 68f);
+            container.GetComponent<RectTransform>().sizeDelta = new Vector2(0f, 62f);
             var vlg = container.GetComponent<VerticalLayoutGroup>();
-            vlg.spacing = 8f;
+            vlg.spacing = 6f;
             vlg.childControlWidth = true;
             vlg.childControlHeight = false;
             vlg.childForceExpandWidth = true;

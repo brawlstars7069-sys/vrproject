@@ -416,12 +416,11 @@ namespace MageArena.Magic
                     Color healCol = cfg != null ? cfg.healColor : new Color(0.30f, 0.95f, 0.48f);
                     SpellProjectile.Spawn(origin, dir * spell.lmbProjectileSpeed, 0.40f, 0.34f, 0f, 3.5f, healCol, selfTarget, (pos, target) =>
                     {
-                        SpellVfxHelper.SpawnBurst(pos, healCol, 1.15f, 0.32f, cfg);
                         if (target != null)
                         {
                             ElementalDamageResolver.ResolveTrinity123Lmb(target.Model, spell, cfg);
                         }
-                    }, null, null, spell.rmbCastSfx != null ? spell.rmbCastSfx : spell.lmbHitSfx, spell.sfxVolume, cfg);
+                    }, spell.lmbProjectileVfxPrefab, spell.lmbHitVfxPrefab, spell.rmbCastSfx != null ? spell.rmbCastSfx : spell.lmbHitSfx, spell.sfxVolume, cfg);
                     break;
 
                 case SpellLmbBehavior.LavaGrenade: // 133
@@ -445,8 +444,10 @@ namespace MageArena.Magic
 
                 case SpellLmbBehavior.SkyWrathAoE: // 222
                     Vector3 strikePoint = FindTargetGroundPoint(aim, spell.lmbRange);
-                    SpellVfxHelper.SpawnLightningArc(strikePoint + Vector3.up * 16f, strikePoint, spell.primaryColor, 0.45f, 0.35f);
-                    SpellVfxHelper.SpawnRing(strikePoint, spell.lmbRadius, spell.primaryColor, 0.45f);
+                    SpellVfxHelper.SpawnLightningArc(strikePoint + Vector3.up * 18f, strikePoint, spell.primaryColor, 0.42f, 0.36f);
+                    SpellVfxHelper.SpawnLightningArc(strikePoint + new Vector3(2.2f, 16f, -1.5f), strikePoint + new Vector3(0.4f, 0f, -0.3f), spell.secondaryColor, 0.22f, 0.30f);
+                    SpellVfxHelper.SpawnLightningArc(strikePoint + new Vector3(-2.0f, 15f, 1.8f), strikePoint + new Vector3(-0.3f, 0f, 0.4f), spell.primaryColor, 0.20f, 0.28f);
+                    SpellVfxHelper.SpawnPrefabOrBurst(spell.lmbHitVfxPrefab, strikePoint, spell.primaryColor, spell.lmbRadius, 0.65f, cfg);
                     Collider[] skyCols = Physics.OverlapSphere(strikePoint, spell.lmbRadius, ~0, QueryTriggerInteraction.Ignore);
                     var hitSky = new HashSet<CombatTarget>();
                     foreach (var col in skyCols)
@@ -506,8 +507,11 @@ namespace MageArena.Magic
                             spell.lmbSlowPercent,
                             cfg.selfHazardDamageMultiplier,
                             selfTarget,
-                            cfg);
-                    });
+                            cfg,
+                            0f,
+                            spell.lmbLoopSfx,
+                            spell.sfxVolume);
+                    }, spell.lmbProjectileVfxPrefab, spell.lmbHitVfxPrefab, spell.lmbHitSfx, spell.sfxVolume, cfg);
                     break;
 
                 case SpellLmbBehavior.IncinerateBlast: // 333
@@ -521,7 +525,8 @@ namespace MageArena.Magic
                             ElementalDamageResolver.ResolveIncinerate333Lmb(target.Model, spell, cfg);
                         }
                     }
-                    SpellVfxHelper.SpawnBurst(blastEnd, spell.primaryColor, spell.lmbRadius, 0.35f);
+                    SpellVfxHelper.SpawnBeamJet(origin, blastEnd, spell.primaryColor, new Color(1f, 0.92f, 0.55f), 0.22f, 0.26f, cfg);
+                    SpellVfxHelper.SpawnPrefabOrBurst(spell.lmbHitVfxPrefab, blastEnd, spell.primaryColor, spell.lmbRadius, 0.55f, cfg);
                     break;
             }
         }
@@ -534,7 +539,10 @@ namespace MageArena.Magic
 
             if (spell.rmbCastSfx != null) SpellAudioPlayer.PlayAt(spell.rmbCastSfx, transform.position + Vector3.up, spell.sfxVolume);
             if (visualSync != null) visualSync.TriggerCast(spell, true);
-            if (spell.rmbCastVfxPrefab != null) SpellVfxHelper.SpawnPrefabOrBurst(spell.rmbCastVfxPrefab, transform.position + Vector3.up, spell.primaryColor, 1.0f, 0.35f, cfg);
+            if (spell.rmbCastVfxPrefab != null)
+            {
+                SpellVfxHelper.SpawnPrefabOrBurst(spell.rmbCastVfxPrefab, transform.position + Vector3.up * 0.45f, spell.primaryColor, 1.0f, 0.65f, cfg);
+            }
 
             switch (spell.rmbBehavior)
             {
@@ -545,7 +553,7 @@ namespace MageArena.Magic
                         fireBlockCharges: spell.rmbFireBlockCharges,
                         extinguishAnyBurnStrength: spell.rmbExtinguishEnhancedBurn,
                         applyWetAfterExtinguish: spell.rmbApplyWetAfterExtinguish);
-                    SpellVfxHelper.SpawnBurst(transform.position + Vector3.up, spell.primaryColor, 1.1f, 0.25f);
+                    if (spell.rmbCastVfxPrefab == null) SpellVfxHelper.SpawnBurst(transform.position + Vector3.up, spell.primaryColor, 1.1f, 0.25f, cfg);
                     break;
 
                 case SpellRmbBehavior.SelfStorm: // 2, 22
@@ -568,7 +576,7 @@ namespace MageArena.Magic
                         customBurnDps: spell.rmbBurnDps,
                         customBurnDuration: spell.rmbBurnDuration,
                         burnTier: spell.rmbBurnTier);
-                    SpellVfxHelper.SpawnBurst(transform.position + Vector3.up, spell.primaryColor, 1.1f, 0.25f);
+                    if (spell.rmbCastVfxPrefab == null) SpellVfxHelper.SpawnBurst(transform.position + Vector3.up, spell.primaryColor, 1.1f, 0.25f, cfg);
                     break;
 
                 case SpellRmbBehavior.SelfDashForward: // 12
@@ -642,7 +650,7 @@ namespace MageArena.Magic
 
                 case SpellRmbBehavior.SelfHealKeepDebuffs: // 123
                     selfTarget.Model.Heal(spell.rmbSelfHeal, cfg);
-                    SpellVfxHelper.SpawnBurst(transform.position + Vector3.up, cfg.healColor, 1.2f, 0.3f);
+                    if (spell.rmbCastVfxPrefab == null) SpellVfxHelper.SpawnBurst(transform.position + Vector3.up, cfg.healColor, 1.2f, 0.3f, cfg);
                     break;
 
                 case SpellRmbBehavior.SelfLavaPoolUnderFeet: // 133
@@ -680,7 +688,7 @@ namespace MageArena.Magic
                     {
                         movement.StartSelfTornadoLift(spell.rmbDuration, spell.rmbTornadoLiftHeight);
                     }
-                    SpellVfxHelper.SpawnRing(transform.position, 1.6f, spell.primaryColor, spell.rmbDuration);
+                    SpawnSelfTornadoVfx(spell);
                     break;
 
                 case SpellRmbBehavior.SelfRecoilBackLava: // 233
@@ -705,9 +713,43 @@ namespace MageArena.Magic
                 case SpellRmbBehavior.SelfBurnCleanseAll: // 333
                     selfTarget.Model.DealDamage(spell.rmbSelfDamage, true, cfg, spell.primaryColor, "PURGE");
                     selfTarget.Model.RemoveAllDebuffs();
-                    SpellVfxHelper.SpawnBurst(transform.position + Vector3.up, spell.primaryColor, 1.8f, 0.35f);
+                    if (spell.rmbCastVfxPrefab == null) SpellVfxHelper.SpawnBurst(transform.position + Vector3.up, spell.primaryColor, 1.8f, 0.35f, cfg);
                     break;
             }
+        }
+
+        private void SpawnSelfTornadoVfx(SpellDefinition spell)
+        {
+            float dur = Mathf.Max(0.5f, spell != null ? spell.rmbDuration : 2.0f);
+            Vector3 groundPos = SnapToGround(transform.position);
+
+            var root = new GameObject("SpellVFX_SelfFireTornado");
+            root.transform.position = groundPos;
+
+            var vfxPrefab = Resources.Load<GameObject>("VFX/Spells/VFX_Hazard_223_FireTornado");
+            if (vfxPrefab != null)
+            {
+                var inst = Instantiate(vfxPrefab, root.transform, false);
+                inst.transform.localScale = Vector3.one * 0.90f;
+            }
+            else
+            {
+                SpellVfxHelper.SpawnRing(groundPos, 1.6f, spell != null ? spell.primaryColor : new Color(1f, 0.5f, 0.1f), dur);
+            }
+
+            var light = root.AddComponent<Light>();
+            light.type = LightType.Point;
+            light.color = new Color(1f, 0.55f, 0.15f);
+            light.intensity = 4.2f;
+            light.range = 10f;
+
+            if (spell != null && spell.lmbLoopSfx != null)
+            {
+                SpellAudioPlayer.AttachLoop(root, spell.lmbLoopSfx, spell.sfxVolume * 0.72f, 34f);
+            }
+
+            var follower = root.AddComponent<SelfTornadoVfxFollower>();
+            follower.Init(transform, groundPos.y, dur);
         }
 
         private void FireLightningHitscan(Vector3 origin, Vector3 dir, SpellDefinition spell, ElementMatrixConfig cfg, bool chain)
@@ -723,6 +765,7 @@ namespace MageArena.Magic
             }
 
             SpellVfxHelper.SpawnLightningArc(origin, endPos, spell.primaryColor, chain ? 0.18f : 0.11f, 0.2f);
+            SpellVfxHelper.SpawnPrefabOrBurst(spell.lmbHitVfxPrefab, endPos, spell.primaryColor, 0.75f, 0.30f, cfg);
             if (primaryTarget == null) return;
 
             float cleanDmg = spell.lmbDamageVsCleanOverride > 0f ? spell.lmbDamageVsCleanOverride : cfg.stormVsCleanDamage;
@@ -748,6 +791,7 @@ namespace MageArena.Magic
                     if (nt == null || !hitSet.Add(nt)) continue;
                     chained++;
                     SpellVfxHelper.SpawnLightningArc(primaryTarget.CenterPosition, nt.CenterPosition, spell.primaryColor, 0.14f, 0.2f);
+                    SpellVfxHelper.SpawnPrefabOrBurst(spell.lmbHitVfxPrefab, nt.CenterPosition, spell.primaryColor, 0.65f, 0.28f, cfg);
                     var cRes = ElementalDamageResolver.ResolveElementHit(
                         nt.Model, cfg, ElementType.Storm, spell.lmbBaseDamage, false,
                         customStormVsClean: cleanDmg,
@@ -773,8 +817,8 @@ namespace MageArena.Magic
                     t.Model.ApplyScald(spell.lmbScaldDps, spell.lmbScaldDuration);
                 }
             }
-            SpellVfxHelper.SpawnLightningArc(origin, endPos, spell.primaryColor, 0.24f, 0.22f);
-            SpellVfxHelper.SpawnBurst(endPos, spell.secondaryColor, 0.9f, 0.25f);
+            SpellVfxHelper.SpawnBeamJet(origin, endPos, spell.primaryColor, new Color(0.92f, 0.96f, 1.0f), 0.24f, 0.28f, cfg);
+            SpellVfxHelper.SpawnPrefabOrBurst(spell.lmbHitVfxPrefab, endPos, spell.secondaryColor, 0.95f, 0.38f, cfg);
         }
 
         private void FireTripleLightningBurst(Vector3 origin, Vector3 dir, SpellDefinition spell, ElementMatrixConfig cfg)
@@ -814,7 +858,9 @@ namespace MageArena.Magic
             for (int i = 0; i < count; i++)
             {
                 CombatTarget t = candidates[i % candidates.Count];
-                SpellVfxHelper.SpawnLightningArc(origin, t.CenterPosition + UnityEngine.Random.insideUnitSphere * 0.2f, spell.primaryColor, 0.14f, 0.24f);
+                Vector3 hitPt = t.CenterPosition + UnityEngine.Random.insideUnitSphere * 0.2f;
+                SpellVfxHelper.SpawnLightningArc(origin, hitPt, spell.primaryColor, 0.14f, 0.24f);
+                SpellVfxHelper.SpawnPrefabOrBurst(spell.lmbHitVfxPrefab, hitPt, spell.primaryColor, 0.75f, 0.30f, cfg);
                 if (t.Model.HasWet && spell.lmbStunDuration > 0f)
                 {
                     t.ApplyStun(spell.lmbStunDuration);
@@ -834,17 +880,26 @@ namespace MageArena.Magic
 
             if (_steamVisualCone == null)
             {
-                _steamVisualCone = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
-                _steamVisualCone.name = "SpellVFX_SteamJet";
-                SpellVfxHelper.DisableAndDestroyCollider(_steamVisualCone);
-                var r = _steamVisualCone.GetComponent<Renderer>();
-                if (r != null) r.sharedMaterial = SpellVfxHelper.GetColorMaterial(spell.primaryColor, true);
-                SpellVfxHelper.SpawnTrailParticles(_steamVisualCone, spell.primaryColor, 0.55f, 65f, spellDatabase != null ? spellDatabase.matrixConfig : null);
+                var steamPrefab = Resources.Load<GameObject>("VFX/Spells/VFX_Stream_13_Steam");
+                if (steamPrefab != null)
+                {
+                    _steamVisualCone = UnityEngine.Object.Instantiate(steamPrefab);
+                    _steamVisualCone.name = "SpellVFX_SteamJet";
+                }
+                else
+                {
+                    _steamVisualCone = new GameObject("SpellVFX_SteamJet");
+                    SpellVfxHelper.SpawnTrailParticles(_steamVisualCone, spell.primaryColor, 0.55f, 65f, spellDatabase != null ? spellDatabase.matrixConfig : null);
+                }
             }
 
             UpdateSteamVisualTransform(spell.lmbRange);
             // Activate BEFORE attaching/playing AudioSource to avoid "Can not play a disabled audio source"
             _steamVisualCone.SetActive(true);
+            foreach (var ps in _steamVisualCone.GetComponentsInChildren<ParticleSystem>(true))
+            {
+                if (!ps.isPlaying) ps.Play();
+            }
 
             if (spell.lmbLoopSfx != null)
             {
@@ -901,9 +956,10 @@ namespace MageArena.Magic
             if (_steamVisualCone == null) return;
             Vector3 origin = GetMuzzleOrigin();
             Vector3 dir = GetAimDirectionFromMuzzle(origin, range);
-            _steamVisualCone.transform.position = origin + dir * (range * 0.5f);
-            _steamVisualCone.transform.rotation = Quaternion.LookRotation(dir, Vector3.up) * Quaternion.Euler(90f, 0f, 0f);
-            _steamVisualCone.transform.localScale = new Vector3(0.75f, range * 0.5f, 0.75f);
+            _steamVisualCone.transform.position = origin;
+            _steamVisualCone.transform.rotation = Quaternion.LookRotation(dir, Vector3.up);
+            float scaleZ = Mathf.Clamp(range / 8f, 0.35f, 1.8f);
+            _steamVisualCone.transform.localScale = new Vector3(1f, 1f, scaleZ);
         }
 
         private void StopSteamChannel(bool clearCombo)
