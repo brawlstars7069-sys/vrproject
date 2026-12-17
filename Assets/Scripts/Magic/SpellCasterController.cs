@@ -250,6 +250,7 @@ namespace MageArena.Magic
                 if (target != null && target != selfTarget)
                 {
                     if (selfTarget != null) target.LastAttackerClientId = selfTarget.OwnerClientId;
+                    target.RecordDeathImpulse(dir.normalized * 13.5f + Vector3.up * 6.5f, UnityEngine.Random.onUnitSphere * 11f);
                     Color color = cfg != null ? cfg.meleeColor : Color.white;
                     target.Model.DealDamage(dmg, false, cfg, color, "MELEE");
                     SpellVfxHelper.SpawnBurst(hit.point, color, 0.45f, 0.2f, cfg);
@@ -262,6 +263,7 @@ namespace MageArena.Magic
                 {
                     SpellVfxHelper.SpawnBurst(hit.point, Color.gray, 0.25f, 0.16f, cfg);
                 }
+                MageArena.Visuals.MageRagdollCorpse.ApplyDirectionalImpulseToCorpses(hit.point, 1.6f, dir.normalized * 14f + Vector3.up * 6.5f, 12f);
             }
         }
 
@@ -458,9 +460,15 @@ namespace MageArena.Magic
                         t.Model.RemoveWet();
                         t.Model.RemoveBurning(true, cfg);
                         float skyDmg = isSelf ? spell.lmbBaseDamage * cfg.selfHazardDamageMultiplier : spell.lmbBaseDamage;
+                        Vector3 skyAway = (t.CenterPosition - strikePoint);
+                        skyAway.y = 0f;
+                        if (skyAway.sqrMagnitude < 0.01f) skyAway = UnityEngine.Random.onUnitSphere;
+                        skyAway.y = 0f;
+                        t.RecordDeathImpulse(skyAway.normalized * 16f + Vector3.up * 22f, UnityEngine.Random.onUnitSphere * 20f);
                         t.Model.DealDamage(skyDmg, isSelf, cfg, spell.primaryColor, "SKY WRATH");
                         t.ApplyAimKick();
                     }
+                    MageArena.Visuals.MageRagdollCorpse.ApplyAreaImpulseToCorpses(strikePoint, spell.lmbRadius + 1.5f, 16f, 22f, 20f);
                     break;
 
                 case SpellLmbBehavior.FireTornado: // 223
@@ -522,9 +530,11 @@ namespace MageArena.Magic
                         var target = incHit.collider.GetComponentInParent<CombatTarget>();
                         if (target != null && target != selfTarget)
                         {
+                            target.RecordDeathImpulse(dir.normalized * 26f + Vector3.up * 16f, UnityEngine.Random.onUnitSphere * 22f);
                             ElementalDamageResolver.ResolveIncinerate333Lmb(target.Model, spell, cfg);
                         }
                     }
+                    MageArena.Visuals.MageRagdollCorpse.ApplyAreaImpulseToCorpses(blastEnd, spell.lmbRadius + 1.8f, 22f, 16f, 20f);
                     SpellVfxHelper.SpawnBeamJet(origin, blastEnd, spell.primaryColor, new Color(1f, 0.92f, 0.55f), 0.22f, 0.26f, cfg);
                     SpellVfxHelper.SpawnPrefabOrBurst(spell.lmbHitVfxPrefab, blastEnd, spell.primaryColor, spell.lmbRadius, 0.55f, cfg);
                     break;
@@ -812,11 +822,13 @@ namespace MageArena.Magic
                 if (t != null && t != selfTarget)
                 {
                     // 113 Boiling Water: extinguishes normal burning (controlled by lmbExtinguishEnhancedBurn = false), applies Scald
+                    t.RecordDeathImpulse(dir.normalized * 17f + Vector3.up * 10f, UnityEngine.Random.onUnitSphere * 12f);
                     t.Model.RemoveBurning(spell.lmbExtinguishEnhancedBurn, cfg);
                     t.Model.DealDamage(spell.lmbBaseDamage, false, cfg, spell.primaryColor, "BOIL");
                     t.Model.ApplyScald(spell.lmbScaldDps, spell.lmbScaldDuration);
                 }
             }
+            MageArena.Visuals.MageRagdollCorpse.ApplyDirectionalImpulseToCorpses(endPos, 1.8f, dir.normalized * 16f + Vector3.up * 8f, 12f);
             SpellVfxHelper.SpawnBeamJet(origin, endPos, spell.primaryColor, new Color(0.92f, 0.96f, 1.0f), 0.24f, 0.28f, cfg);
             SpellVfxHelper.SpawnPrefabOrBurst(spell.lmbHitVfxPrefab, endPos, spell.secondaryColor, 0.95f, 0.38f, cfg);
         }
@@ -865,11 +877,13 @@ namespace MageArena.Magic
                 {
                     t.ApplyStun(spell.lmbStunDuration);
                 }
+                t.RecordDeathImpulse(dir.normalized * 16f + Vector3.up * 18f, UnityEngine.Random.onUnitSphere * 20f);
                 t.Model.RemoveWet();
                 t.Model.RemoveBurning(true, cfg);
                 t.Model.DealDamage(spell.lmbBaseDamage, false, cfg, spell.primaryColor, "BOLT");
                 t.ApplyAimKick();
             }
+            MageArena.Visuals.MageRagdollCorpse.ApplyAreaImpulseToCorpses(origin + dir * Mathf.Min(spell.lmbRange, 10f), spell.lmbChainRadius + 2f, 14f, 16f, 18f);
         }
 
         private void StartSteamChannel(SpellDefinition spell)

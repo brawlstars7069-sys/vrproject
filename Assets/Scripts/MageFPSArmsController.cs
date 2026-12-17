@@ -117,11 +117,13 @@ namespace MageArena.Visuals
         private ArmPose _smoothR;
         private bool _poseInitialized;
 
-        // Elemental orbs above left palm
+        // Elemental orbs above left palm (3 custom Blender sculpted orb prefabs per slot: Water, Storm, Flame)
         private Transform _orbRingRoot;
         private readonly Transform[] _orbs = new Transform[3];
-        private readonly Renderer[] _orbRenderers = new Renderer[3];
-        private readonly Material[] _orbMaterials = new Material[3];
+        private readonly GameObject[] _orbWaterVisuals = new GameObject[3];
+        private readonly GameObject[] _orbStormVisuals = new GameObject[3];
+        private readonly GameObject[] _orbFlameVisuals = new GameObject[3];
+        private readonly ElementType[] _orbCurrentType = new ElementType[3];
         private readonly float[] _orbScales = new float[3];
         private Light _orbGlowLight;
         private float _orbOrbitAngle;
@@ -147,6 +149,7 @@ namespace MageArena.Visuals
             {
                 if (r == null) continue;
                 if (_carriedFlag1P != null && r.transform.IsChildOf(_carriedFlag1P.transform)) continue;
+                if (_orbRingRoot != null && r.transform.IsChildOf(_orbRingRoot)) continue;
                 if (!_originalArmMats.ContainsKey(r)) _originalArmMats[r] = r.sharedMaterials;
                 var orig = _originalArmMats[r];
                 if (!isBlue || blueMat == null)
@@ -259,11 +262,6 @@ namespace MageArena.Visuals
                 spellCaster.OnSpellCast -= HandleSpellCast;
                 spellCaster.OnMeleeAttack -= HandleMeleeAttack;
             }
-
-            for (int i = 0; i < _orbMaterials.Length; i++)
-            {
-                if (_orbMaterials[i] != null) Destroy(_orbMaterials[i]);
-            }
         }
 
         private void CacheArmRig(ref ArmRig rig, string side)
@@ -336,31 +334,27 @@ namespace MageArena.Visuals
             ringGo.transform.SetParent(transform, false);
             _orbRingRoot = ringGo.transform;
 
-            var shader = Shader.Find("Universal Render Pipeline/Lit") ?? Shader.Find("Universal Render Pipeline/Unlit");
+            var waterPrefab = Resources.Load<GameObject>("VFX/Orbs/OrbPrefab_Water");
+            var stormPrefab = Resources.Load<GameObject>("VFX/Orbs/OrbPrefab_Storm");
+            var flamePrefab = Resources.Load<GameObject>("VFX/Orbs/OrbPrefab_Flame");
 
             for (int i = 0; i < 3; i++)
             {
-                var sphere = GameObject.CreatePrimitive(PrimitiveType.Sphere);
-                sphere.name = $"ElementOrb_{i}";
-                sphere.layer = vmLayer;
-                Destroy(sphere.GetComponent<Collider>());
-                sphere.transform.SetParent(_orbRingRoot, false);
-                sphere.transform.localScale = Vector3.zero;
+                var slotGo = new GameObject($"ElementOrb_{i}");
+                slotGo.layer = vmLayer;
+                slotGo.transform.SetParent(_orbRingRoot, false);
+                slotGo.transform.localScale = Vector3.zero;
 
-                var rend = sphere.GetComponent<Renderer>();
-                rend.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
-                rend.receiveShadows = false;
+                _orbWaterVisuals[i] = InstantiateOrbVisual(waterPrefab, slotGo.transform, "WaterOrb", WaterColor, vmLayer, _orbRingRoot);
+                _orbStormVisuals[i] = InstantiateOrbVisual(stormPrefab, slotGo.transform, "StormOrb", StormColor, vmLayer, _orbRingRoot);
+                _orbFlameVisuals[i] = InstantiateOrbVisual(flamePrefab, slotGo.transform, "FlameOrb", FlameColor, vmLayer, _orbRingRoot);
 
-                var mat = new Material(shader);
-                mat.SetColor("_BaseColor", WaterColor);
-                mat.EnableKeyword("_EMISSION");
-                mat.SetColor("_EmissionColor", WaterColor * 3.0f);
-                mat.SetFloat("_Smoothness", 0.85f);
-                rend.sharedMaterial = mat;
+                _orbWaterVisuals[i].SetActive(false);
+                _orbStormVisuals[i].SetActive(false);
+                _orbFlameVisuals[i].SetActive(false);
 
-                _orbs[i] = sphere.transform;
-                _orbRenderers[i] = rend;
-                _orbMaterials[i] = mat;
+                _orbs[i] = slotGo.transform;
+                _orbCurrentType[i] = (ElementType)(-1);
                 _orbScales[i] = 0f;
             }
 
@@ -372,9 +366,48 @@ namespace MageArena.Visuals
             _orbGlowLight.type = LightType.Point;
             _orbGlowLight.color = WaterColor;
             _orbGlowLight.intensity = 0f;
-            _orbGlowLight.range = 0.55f;
+            _orbGlowLight.range = 0.65f;
             _orbGlowLight.shadows = LightShadows.None;
             _orbGlowLight.cullingMask = 1 << vmLayer;
+        }
+
+        private static GameObject InstantiateOrbVisual(GameObject prefab, Transform parent, string fallbackName, Color fallbackCol, int layer, Transform simSpace)
+        {
+            GameObject vis;
+            if (prefab != null)
+            {
+                vis = Instantiate(prefab, parent, false);
+                vis.name = fallbackName;
+                vis.transform.localPosition = Vector3.zero;
+                vis.transform.localRotation = Quaternion.identity;
+                vis.transform.localScale = Vector3.one;
+                var dyn = vis.GetComponent<HandOrbDynamicVfx>();
+                if (dyn != null) dyn.BindSimulationSpace(simSpace);
+            }
+            else
+            {
+                vis = GameObject.CreatePrimitive(PrimitiveType.Sphere);
+                vis.name = fallbackName;
+                Destroy(vis.GetComponent<Collider>());
+                vis.transform.SetParent(parent, false);
+                var shader = Shader.Find("Universal Render Pipeline/Lit") ?? Shader.Find("Universal Render Pipeline/Unlit");
+                var mat = new Material(shader);
+                mat.SetColor("_BaseColor", fallbackCol);
+                mat.EnableKeyword("_EMISSION");
+                mat.SetColor("_EmissionColor", fallbackCol * 3.0f);
+                vis.GetComponent<Renderer>().sharedMaterial = mat;
+            }
+            SetLayerRecursively(vis, layer);
+            return vis;
+        }
+
+        private static void SetLayerRecursively(GameObject go, int layer)
+        {
+            go.layer = layer;
+            for (int i = 0; i < go.transform.childCount; i++)
+            {
+                SetLayerRecursively(go.transform.GetChild(i).gameObject, layer);
+            }
         }
 
         private void HandleElementAdded(ElementType element)
@@ -2018,16 +2051,30 @@ namespace MageArena.Visuals
                     bob,
                     Mathf.Sin(angleRad) * orbRingRadius);
 
-                float pulse = 1f + Mathf.Sin(Time.time * 4.8f + i * 1.7f) * 0.07f;
-                _orbs[i].localScale = Vector3.one * (orbSize * _orbScales[i] * pulse);
+                float pulse = 1f + Mathf.Sin(Time.time * 4.8f + i * 1.7f) * 0.06f;
+                _orbs[i].localScale = Vector3.one * (orbSize * 1.25f * _orbScales[i] * pulse);
+                _orbs[i].localRotation = Quaternion.identity;
 
                 if (active)
                 {
-                    Color col = GetElementColor(activeElements[i]);
-                    _orbMaterials[i].SetColor("_BaseColor", col);
-                    _orbMaterials[i].SetColor("_EmissionColor", col * 3.2f);
+                    ElementType el = activeElements[i];
+                    if (_orbCurrentType[i] != el)
+                    {
+                        _orbCurrentType[i] = el;
+                        if (_orbWaterVisuals[i] != null) _orbWaterVisuals[i].SetActive(el == ElementType.Water);
+                        if (_orbStormVisuals[i] != null) _orbStormVisuals[i].SetActive(el == ElementType.Storm);
+                        if (_orbFlameVisuals[i] != null) _orbFlameVisuals[i].SetActive(el == ElementType.Flame);
+                    }
+                    Color col = GetElementColor(el);
                     avgColor += col;
                     visibleCount++;
+                }
+                else if (_orbScales[i] <= 0.01f && _orbCurrentType[i] != (ElementType)(-1))
+                {
+                    _orbCurrentType[i] = (ElementType)(-1);
+                    if (_orbWaterVisuals[i] != null) _orbWaterVisuals[i].SetActive(false);
+                    if (_orbStormVisuals[i] != null) _orbStormVisuals[i].SetActive(false);
+                    if (_orbFlameVisuals[i] != null) _orbFlameVisuals[i].SetActive(false);
                 }
             }
 
@@ -2036,7 +2083,7 @@ namespace MageArena.Visuals
                 if (visibleCount > 0)
                 {
                     _orbGlowLight.color = avgColor / visibleCount;
-                    _orbGlowLight.intensity = Mathf.Lerp(_orbGlowLight.intensity, 0.08f + visibleCount * 0.03f, dt * 10f);
+                    _orbGlowLight.intensity = Mathf.Lerp(_orbGlowLight.intensity, 0.14f + visibleCount * 0.05f, dt * 10f);
                 }
                 else
                 {

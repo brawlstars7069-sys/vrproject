@@ -14,6 +14,7 @@ namespace MageArena.UI
         private const string SensitivityKey = "MageArena.MouseSensitivity";
         private const string ResWidthKey = "MageArena.ResWidth";
         private const string ResHeightKey = "MageArena.ResHeight";
+        private const string ScreenModeKey = "MageArena.ScreenMode";
         private const string FpsLimitKey = "MageArena.FpsLimit";
         private const string ShowFpsKey = "MageArena.ShowFps";
         private const string PlayerNameKey = "MageArena.PlayerName";
@@ -26,6 +27,7 @@ namespace MageArena.UI
         public const float DefaultMusicVolume = 0.70f;
         public const float DefaultSensitivity = 0.14f;
         public const int DefaultFpsLimit = -1; // Unlimited
+        public const FullScreenMode DefaultScreenMode = FullScreenMode.FullScreenWindow;
         public const bool DefaultShowFps = false;
         public const float MinSensitivity = 0.04f;
         public const float MaxSensitivity = 0.45f;
@@ -41,6 +43,7 @@ namespace MageArena.UI
         private static float _mouseSensitivity = DefaultSensitivity;
         private static int _resWidth;
         private static int _resHeight;
+        private static FullScreenMode _screenMode = DefaultScreenMode;
         private static int _fpsLimit = DefaultFpsLimit;
         private static bool _showFps = DefaultShowFps;
         private static string _playerName = DefaultPlayerName;
@@ -60,6 +63,7 @@ namespace MageArena.UI
             _mouseSensitivity = DefaultSensitivity;
             _resWidth = 0;
             _resHeight = 0;
+            _screenMode = DefaultScreenMode;
             _fpsLimit = DefaultFpsLimit;
             _showFps = DefaultShowFps;
             _playerName = DefaultPlayerName;
@@ -74,9 +78,13 @@ namespace MageArena.UI
             EnsureLoaded();
             AudioListener.volume = _volume;
             ApplyFpsLimit();
-            if (_resWidth > 0 && _resHeight > 0 && (_resWidth != Screen.width || _resHeight != Screen.height))
+            if (_resWidth > 0 && _resHeight > 0 && (_resWidth != Screen.width || _resHeight != Screen.height || Screen.fullScreenMode != _screenMode))
             {
-                Screen.SetResolution(_resWidth, _resHeight, Screen.fullScreenMode);
+                Screen.SetResolution(_resWidth, _resHeight, _screenMode);
+            }
+            else if (Screen.fullScreenMode != _screenMode)
+            {
+                Screen.fullScreenMode = _screenMode;
             }
         }
 
@@ -186,6 +194,23 @@ namespace MageArena.UI
             get { EnsureLoaded(); return _resHeight > 0 ? _resHeight : Screen.height; }
         }
 
+        public static FullScreenMode ScreenMode
+        {
+            get { EnsureLoaded(); return _screenMode; }
+            set
+            {
+                EnsureLoaded();
+                if (_screenMode == value) return;
+                _screenMode = value;
+                PlayerPrefs.SetInt(ScreenModeKey, (int)_screenMode);
+                PlayerPrefs.Save();
+                int w = _resWidth > 0 ? _resWidth : Screen.width;
+                int h = _resHeight > 0 ? _resHeight : Screen.height;
+                Screen.SetResolution(w, h, _screenMode);
+                OnSettingsChanged?.Invoke();
+            }
+        }
+
         public static void SetResolution(int width, int height)
         {
             EnsureLoaded();
@@ -195,7 +220,7 @@ namespace MageArena.UI
             PlayerPrefs.SetInt(ResWidthKey, _resWidth);
             PlayerPrefs.SetInt(ResHeightKey, _resHeight);
             PlayerPrefs.Save();
-            Screen.SetResolution(_resWidth, _resHeight, Screen.fullScreenMode);
+            Screen.SetResolution(_resWidth, _resHeight, _screenMode);
             OnSettingsChanged?.Invoke();
         }
 
@@ -276,6 +301,7 @@ namespace MageArena.UI
             _mouseSensitivity = DefaultSensitivity;
             _resWidth = Screen.currentResolution.width;
             _resHeight = Screen.currentResolution.height;
+            _screenMode = DefaultScreenMode;
             _fpsLimit = DefaultFpsLimit;
             _showFps = DefaultShowFps;
 
@@ -283,7 +309,7 @@ namespace MageArena.UI
             ApplyFpsLimit();
             if (_resWidth >= 640 && _resHeight >= 480)
             {
-                Screen.SetResolution(_resWidth, _resHeight, Screen.fullScreenMode);
+                Screen.SetResolution(_resWidth, _resHeight, _screenMode);
             }
 
             PlayerPrefs.SetFloat(VolumeKey, _volume);
@@ -293,6 +319,7 @@ namespace MageArena.UI
             PlayerPrefs.SetFloat(SensitivityKey, _mouseSensitivity);
             PlayerPrefs.SetInt(ResWidthKey, _resWidth);
             PlayerPrefs.SetInt(ResHeightKey, _resHeight);
+            PlayerPrefs.SetInt(ScreenModeKey, (int)_screenMode);
             PlayerPrefs.SetInt(FpsLimitKey, _fpsLimit);
             PlayerPrefs.SetInt(ShowFpsKey, 0);
             PlayerPrefs.Save();
@@ -373,6 +400,7 @@ namespace MageArena.UI
             _mouseSensitivity = Mathf.Clamp(PlayerPrefs.GetFloat(SensitivityKey, DefaultSensitivity), MinSensitivity, MaxSensitivity);
             _resWidth = PlayerPrefs.GetInt(ResWidthKey, 0);
             _resHeight = PlayerPrefs.GetInt(ResHeightKey, 0);
+            _screenMode = (FullScreenMode)PlayerPrefs.GetInt(ScreenModeKey, (int)DefaultScreenMode);
             _fpsLimit = PlayerPrefs.GetInt(FpsLimitKey, DefaultFpsLimit);
             _showFps = PlayerPrefs.GetInt(ShowFpsKey, DefaultShowFps ? 1 : 0) == 1;
             _playerName = SanitizeName(PlayerPrefs.GetString(PlayerNameKey, DefaultPlayerName));

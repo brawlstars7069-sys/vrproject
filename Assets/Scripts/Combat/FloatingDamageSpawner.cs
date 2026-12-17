@@ -54,7 +54,7 @@ namespace MageArena.Combat
         {
             _instance = this;
             if (targetCanvas == null) targetCanvas = GetComponentInParent<Canvas>();
-            _font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
+            _font = MageArena.UI.MenuUiFactory.DefaultFont;
         }
 
         private void OnDestroy()

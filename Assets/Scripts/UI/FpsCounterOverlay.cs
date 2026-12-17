@@ -57,7 +57,9 @@ namespace MageArena.UI
             _canvas = MenuUiFactory.CreateOverlayCanvas("FpsOverlayCanvas", 200);
             _canvas.transform.SetParent(transform, false);
 
-            var panel = MenuUiFactory.CreatePanel(_canvas.transform, "FpsBadge", new Color(0.04f, 0.055f, 0.09f, 0.76f), withBorder: true);
+            var panel = MenuUiFactory.CreatePanel(_canvas.transform, "FpsBadge", new Color(0.065f, 0.048f, 0.042f, 0.82f), withBorder: true);
+            var outline = panel.GetComponent<Outline>();
+            if (outline != null) outline.effectColor = new Color(0.58f, 0.45f, 0.27f, 0.68f);
             panel.anchorMin = new Vector2(1f, 1f);
             panel.anchorMax = new Vector2(1f, 1f);
             panel.pivot = new Vector2(1f, 1f);

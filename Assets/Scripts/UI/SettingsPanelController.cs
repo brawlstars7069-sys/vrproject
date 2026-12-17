@@ -13,6 +13,12 @@ namespace MageArena.UI
     public class SettingsPanelController : MonoBehaviour
     {
         private static readonly int[] FpsPresets = { 60, 120, 144, 240, -1 };
+        private static readonly FullScreenMode[] ScreenModePresets =
+        {
+            FullScreenMode.ExclusiveFullScreen,
+            FullScreenMode.FullScreenWindow,
+            FullScreenMode.Windowed
+        };
 
         private Button _audioTabBtn;
         private Button _graphicsTabBtn;
@@ -30,12 +36,14 @@ namespace MageArena.UI
         private Slider _sensSlider;
         private Text _sensText;
 
+        private Text _screenModeValueText;
         private Text _resValueText;
         private Text _fpsLimitValueText;
         private Text _showFpsBtnText;
         private Image _showFpsBtnImg;
 
         private List<Vector2Int> _resolutions;
+        private int _screenModeIndex;
         private int _resIndex;
         private int _fpsIndex;
 
@@ -47,6 +55,7 @@ namespace MageArena.UI
             Slider ambientSlider, Text ambientText,
             Slider musicSlider, Text musicText,
             Slider sensSlider, Text sensText,
+            Button screenModePrevBtn, Button screenModeNextBtn, Text screenModeValueText,
             Button resPrevBtn, Button resNextBtn, Text resValueText,
             Button fpsPrevBtn, Button fpsNextBtn, Text fpsLimitValueText,
             Button showFpsToggleBtn, Text showFpsBtnText, Image showFpsBtnImg,
@@ -68,6 +77,7 @@ namespace MageArena.UI
             _sensSlider = sensSlider;
             _sensText = sensText;
 
+            _screenModeValueText = screenModeValueText;
             _resValueText = resValueText;
             _fpsLimitValueText = fpsLimitValueText;
             _showFpsBtnText = showFpsBtnText;
@@ -84,6 +94,8 @@ namespace MageArena.UI
             _musicSlider.onValueChanged.AddListener(v => GameSettings.MusicVolume = v);
             _sensSlider.onValueChanged.AddListener(v => GameSettings.MouseSensitivity = v);
 
+            screenModePrevBtn.onClick.AddListener(() => StepScreenMode(-1));
+            screenModeNextBtn.onClick.AddListener(() => StepScreenMode(1));
             resPrevBtn.onClick.AddListener(() => StepResolution(-1));
             resNextBtn.onClick.AddListener(() => StepResolution(1));
             fpsPrevBtn.onClick.AddListener(() => StepFpsLimit(-1));
@@ -120,8 +132,8 @@ namespace MageArena.UI
         {
             if (btn == null) return;
             var colors = btn.colors;
-            colors.normalColor = active ? new Color(0.20f, 0.26f, 0.36f, 0.98f) : MenuUiFactory.BtnNormal;
-            colors.highlightedColor = active ? new Color(0.26f, 0.32f, 0.44f, 1f) : MenuUiFactory.BtnHover;
+            colors.normalColor = active ? new Color(1.0f, 0.88f, 0.76f, 0.98f) : MenuUiFactory.BtnNormal;
+            colors.highlightedColor = active ? new Color(1.0f, 0.94f, 0.84f, 1f) : MenuUiFactory.BtnHover;
             colors.selectedColor = colors.normalColor;
             btn.colors = colors;
 
@@ -137,6 +149,12 @@ namespace MageArena.UI
             {
                 lbl.color = active ? MenuUiFactory.AccentGold : MenuUiFactory.TextPrimary;
             }
+        }
+
+        private void StepScreenMode(int delta)
+        {
+            _screenModeIndex = (_screenModeIndex + delta + ScreenModePresets.Length) % ScreenModePresets.Length;
+            GameSettings.ScreenMode = ScreenModePresets[_screenModeIndex];
         }
 
         private void StepResolution(int delta)
@@ -165,6 +183,17 @@ namespace MageArena.UI
             if (_musicText != null) _musicText.text = $"{Mathf.RoundToInt(GameSettings.MusicVolume * 100f)}%";
             if (_sensSlider != null) _sensSlider.SetValueWithoutNotify(GameSettings.MouseSensitivity);
             if (_sensText != null) _sensText.text = $"{GameSettings.MouseSensitivity:F2}";
+
+            // Sync Screen Mode index & label
+            var curMode = GameSettings.ScreenMode;
+            int foundMode = Array.IndexOf(ScreenModePresets, curMode);
+            _screenModeIndex = foundMode >= 0 ? foundMode : 1;
+            if (_screenModeValueText != null)
+            {
+                _screenModeValueText.text = curMode == FullScreenMode.ExclusiveFullScreen
+                    ? "Полный экран"
+                    : (curMode == FullScreenMode.Windowed ? "В окне" : "Без рамок");
+            }
 
             // Sync Resolution index & label
             int curW = GameSettings.ResolutionWidth;
@@ -198,8 +227,8 @@ namespace MageArena.UI
             if (_showFpsBtnImg != null)
             {
                 _showFpsBtnImg.color = showFps
-                    ? new Color(0.18f, 0.28f, 0.38f, 0.96f)
-                    : new Color(0.11f, 0.14f, 0.20f, 0.90f);
+                    ? new Color(1.0f, 0.86f, 0.74f, 0.98f)
+                    : new Color(0.75f, 0.70f, 0.66f, 0.90f);
             }
         }
     }

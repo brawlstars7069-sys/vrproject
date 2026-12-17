@@ -12,23 +12,27 @@ namespace MageArena.UI
     [Unity.Scripting.LifecycleManagement.NoAutoStaticsCleanup]
     public static class MenuUiFactory
     {
-        public static readonly Color PanelBg = new Color(0.055f, 0.070f, 0.105f, 0.84f);
-        public static readonly Color PanelBorder = new Color(0.42f, 0.56f, 0.78f, 0.35f);
-        public static readonly Color AccentGold = new Color(0.92f, 0.76f, 0.44f, 1.0f);
-        public static readonly Color AccentArcane = new Color(0.46f, 0.76f, 1.0f, 1.0f);
-        public static readonly Color TextPrimary = new Color(0.93f, 0.95f, 0.99f, 1.0f);
-        public static readonly Color TextMuted = new Color(0.56f, 0.63f, 0.74f, 0.92f);
-        public static readonly Color BtnNormal = new Color(0.11f, 0.15f, 0.22f, 0.88f);
-        public static readonly Color BtnHover = new Color(0.19f, 0.27f, 0.40f, 0.96f);
-        public static readonly Color BtnPressed = new Color(0.10f, 0.20f, 0.34f, 1.0f);
-        public static readonly Color BtnDisabled = new Color(0.08f, 0.095f, 0.13f, 0.55f);
+        public static readonly Color PanelBg = new Color(0.085f, 0.062f, 0.052f, 0.92f);
+        public static readonly Color PanelBorder = new Color(0.62f, 0.48f, 0.29f, 0.72f);
+        public static readonly Color AccentGold = new Color(0.93f, 0.78f, 0.46f, 1.0f);
+        public static readonly Color AccentArcane = new Color(0.84f, 0.68f, 0.40f, 1.0f);
+        public static readonly Color TextPrimary = new Color(0.95f, 0.91f, 0.84f, 1.0f);
+        public static readonly Color TextMuted = new Color(0.66f, 0.59f, 0.50f, 0.92f);
+        public static readonly Color BtnNormal = new Color(0.88f, 0.84f, 0.80f, 0.96f);
+        public static readonly Color BtnHover = new Color(1.0f, 0.95f, 0.88f, 1.0f);
+        public static readonly Color BtnPressed = new Color(0.72f, 0.66f, 0.60f, 1.0f);
+        public static readonly Color BtnDisabled = new Color(0.35f, 0.30f, 0.28f, 0.55f);
 
         private static Font _cachedFont;
+        private static Sprite _panelFrameSprite;
+        private static Sprite _buttonFrameSprite;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
         private static void ResetStatics()
         {
             _cachedFont = null;
+            _panelFrameSprite = null;
+            _buttonFrameSprite = null;
         }
 
         public static Font DefaultFont
@@ -37,7 +41,11 @@ namespace MageArena.UI
             {
                 if (_cachedFont == null)
                 {
-                    _cachedFont = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
+                    _cachedFont = Resources.Load<Font>("Fonts/ckazka-Regular");
+                    if (_cachedFont == null)
+                    {
+                        _cachedFont = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
+                    }
                     if (_cachedFont == null)
                     {
                         _cachedFont = Resources.GetBuiltinResource<Font>("Arial.ttf");
@@ -45,6 +53,38 @@ namespace MageArena.UI
                 }
                 return _cachedFont;
             }
+        }
+
+        private static Sprite PanelFrameSprite
+        {
+            get
+            {
+                if (_panelFrameSprite == null) _panelFrameSprite = LoadSlicedSprite("UI/HUD/HUD_PanelFrame", 16f);
+                return _panelFrameSprite;
+            }
+        }
+
+        private static Sprite ButtonFrameSprite
+        {
+            get
+            {
+                if (_buttonFrameSprite == null) _buttonFrameSprite = LoadSlicedSprite("UI/HUD/HUD_ButtonFrame", 16f);
+                return _buttonFrameSprite;
+            }
+        }
+
+        private static Sprite LoadSlicedSprite(string resourcePath, float border)
+        {
+            var tex = Resources.Load<Texture2D>(resourcePath);
+            if (tex == null) return null;
+            return Sprite.Create(
+                tex,
+                new Rect(0f, 0f, tex.width, tex.height),
+                new Vector2(0.5f, 0.5f),
+                100f,
+                0u,
+                SpriteMeshType.FullRect,
+                new Vector4(border, border, border, border));
         }
 
         public static void EnsureEventSystem()
@@ -77,13 +117,23 @@ namespace MageArena.UI
             var go = new GameObject(name, typeof(RectTransform), typeof(Image));
             go.transform.SetParent(parent, false);
             var img = go.GetComponent<Image>();
-            img.color = bgColor;
 
-            if (withBorder)
+            if (withBorder && PanelFrameSprite != null)
             {
-                var outline = go.AddComponent<Outline>();
-                outline.effectColor = PanelBorder;
-                outline.effectDistance = new Vector2(1.5f, -1.5f);
+                img.sprite = PanelFrameSprite;
+                img.type = Image.Type.Sliced;
+                // Keep dark-fantasy bronze frame crisp while allowing subtle dark tint
+                img.color = new Color(0.94f, 0.90f, 0.88f, Mathf.Clamp(bgColor.a, 0.86f, 0.98f));
+            }
+            else
+            {
+                img.color = bgColor;
+                if (withBorder)
+                {
+                    var outline = go.AddComponent<Outline>();
+                    outline.effectColor = PanelBorder;
+                    outline.effectDistance = new Vector2(1.5f, -1.5f);
+                }
             }
 
             return go.GetComponent<RectTransform>();
@@ -129,19 +179,18 @@ namespace MageArena.UI
             rt.sizeDelta = new Vector2(360f, 64f);
 
             var img = go.GetComponent<Image>();
+            if (ButtonFrameSprite != null)
+            {
+                img.sprite = ButtonFrameSprite;
+                img.type = Image.Type.Sliced;
+            }
             img.color = Color.white;
-
-            var outline = go.AddComponent<Outline>();
-            outline.effectColor = !interactable
-                ? new Color(0.35f, 0.40f, 0.50f, 0.18f)
-                : (primaryAccent ? new Color(AccentGold.r, AccentGold.g, AccentGold.b, 0.72f) : PanelBorder);
-            outline.effectDistance = new Vector2(1.5f, -1.5f);
 
             var btn = go.GetComponent<Button>();
             btn.interactable = interactable;
             var colors = btn.colors;
-            colors.normalColor = primaryAccent ? new Color(0.18f, 0.22f, 0.30f, 0.94f) : BtnNormal;
-            colors.highlightedColor = primaryAccent ? new Color(0.28f, 0.31f, 0.40f, 0.98f) : BtnHover;
+            colors.normalColor = primaryAccent ? new Color(1.0f, 0.86f, 0.78f, 0.98f) : BtnNormal;
+            colors.highlightedColor = primaryAccent ? new Color(1.0f, 0.94f, 0.84f, 1.0f) : BtnHover;
             colors.pressedColor = BtnPressed;
             colors.selectedColor = colors.highlightedColor;
             colors.disabledColor = BtnDisabled;
@@ -156,8 +205,8 @@ namespace MageArena.UI
             barRt.anchorMin = new Vector2(0f, 0f);
             barRt.anchorMax = new Vector2(0f, 1f);
             barRt.pivot = new Vector2(0f, 0.5f);
-            barRt.sizeDelta = new Vector2(4f, 0f);
-            barRt.anchoredPosition = Vector2.zero;
+            barRt.sizeDelta = new Vector2(4f, -16f);
+            barRt.anchoredPosition = new Vector2(8f, 0f);
             var barImg = barGo.GetComponent<Image>();
             barImg.color = !interactable ? new Color(0.4f, 0.45f, 0.55f, 0.25f) : (primaryAccent ? AccentGold : AccentArcane);
             barImg.raycastTarget = false;
@@ -231,6 +280,7 @@ namespace MageArena.UI
 
             // --- Page 2: Graphics ---
             var graphicsPage = CreateSettingsPage(card, "GraphicsPage", 370f);
+            CreateSelectorRow(graphicsPage.transform, "Режим экрана", out var screenModePrevBtn, out var screenModeNextBtn, out var screenModeValueText);
             CreateSelectorRow(graphicsPage.transform, "Разрешение экрана", out var resPrevBtn, out var resNextBtn, out var resValueText);
             CreateSelectorRow(graphicsPage.transform, "Ограничение FPS", out var fpsPrevBtn, out var fpsNextBtn, out var fpsLimitValueText);
             CreateToggleRow(graphicsPage.transform, "Показывать FPS", out var showFpsToggleBtn, out var showFpsBtnText, out var showFpsBtnImg);
@@ -257,6 +307,7 @@ namespace MageArena.UI
                 ambientSlider, ambientText,
                 musicSlider, musicText,
                 sensSlider, sensText,
+                screenModePrevBtn, screenModeNextBtn, screenModeValueText,
                 resPrevBtn, resNextBtn, resValueText,
                 fpsPrevBtn, fpsNextBtn, fpsLimitValueText,
                 showFpsToggleBtn, showFpsBtnText, showFpsBtnImg,
@@ -382,7 +433,7 @@ namespace MageArena.UI
             bgRt.anchorMax = new Vector2(1f, 0.66f);
             bgRt.offsetMin = Vector2.zero;
             bgRt.offsetMax = Vector2.zero;
-            bgGo.GetComponent<Image>().color = new Color(0.16f, 0.21f, 0.30f, 0.95f);
+            bgGo.GetComponent<Image>().color = new Color(0.14f, 0.10f, 0.08f, 0.95f);
 
             var fillArea = new GameObject("Fill Area", typeof(RectTransform));
             fillArea.transform.SetParent(sliderGo.transform, false);
@@ -396,7 +447,7 @@ namespace MageArena.UI
             fill.transform.SetParent(fillArea.transform, false);
             var fRt = fill.GetComponent<RectTransform>();
             fRt.sizeDelta = Vector2.zero;
-            fill.GetComponent<Image>().color = AccentArcane;
+            fill.GetComponent<Image>().color = new Color(0.68f, 0.14f, 0.14f, 0.98f);
 
             var handleArea = new GameObject("Handle Slide Area", typeof(RectTransform));
             handleArea.transform.SetParent(sliderGo.transform, false);
@@ -427,16 +478,17 @@ namespace MageArena.UI
             var go = new GameObject(name, typeof(RectTransform), typeof(Image), typeof(Button));
             go.transform.SetParent(parent, false);
             var img = go.GetComponent<Image>();
+            if (ButtonFrameSprite != null)
+            {
+                img.sprite = ButtonFrameSprite;
+                img.type = Image.Type.Sliced;
+            }
             img.color = Color.white;
-
-            var outline = go.AddComponent<Outline>();
-            outline.effectColor = primary ? new Color(AccentGold.r, AccentGold.g, AccentGold.b, 0.65f) : PanelBorder;
-            outline.effectDistance = new Vector2(1.2f, -1.2f);
 
             var btn = go.GetComponent<Button>();
             var colors = btn.colors;
-            colors.normalColor = primary ? new Color(0.18f, 0.22f, 0.30f, 0.94f) : BtnNormal;
-            colors.highlightedColor = primary ? new Color(0.28f, 0.31f, 0.40f, 0.98f) : BtnHover;
+            colors.normalColor = primary ? new Color(1.0f, 0.86f, 0.78f, 0.98f) : BtnNormal;
+            colors.highlightedColor = primary ? new Color(1.0f, 0.94f, 0.84f, 1.0f) : BtnHover;
             colors.pressedColor = BtnPressed;
             colors.disabledColor = BtnDisabled;
             btn.colors = colors;
@@ -461,11 +513,19 @@ namespace MageArena.UI
             rt.sizeDelta = new Vector2(0f, 44f);
 
             var img = go.GetComponent<Image>();
-            img.color = new Color(0.08f, 0.11f, 0.17f, 0.94f);
-
-            var outline = go.AddComponent<Outline>();
-            outline.effectColor = new Color(AccentArcane.r, AccentArcane.g, AccentArcane.b, 0.45f);
-            outline.effectDistance = new Vector2(1.2f, -1.2f);
+            if (PanelFrameSprite != null)
+            {
+                img.sprite = PanelFrameSprite;
+                img.type = Image.Type.Sliced;
+                img.color = new Color(0.92f, 0.88f, 0.85f, 0.96f);
+            }
+            else
+            {
+                img.color = new Color(0.09f, 0.068f, 0.058f, 0.94f);
+                var outline = go.AddComponent<Outline>();
+                outline.effectColor = PanelBorder;
+                outline.effectDistance = new Vector2(1.2f, -1.2f);
+            }
 
             var ph = CreateText(go.transform, "Placeholder", placeholderText, 18, new Color(0.54f, 0.62f, 0.74f, 0.65f), TextAnchor.MiddleLeft, FontStyle.Italic);
             var phRt = ph.rectTransform;

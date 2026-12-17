@@ -308,8 +308,8 @@ namespace MageArena.UI
                     else
                     {
                         _rows[i].Bg.color = isLocal
-                            ? new Color(0.14f, 0.22f, 0.34f, 0.78f)
-                            : new Color(0.08f, 0.11f, 0.17f, 0.68f);
+                            ? new Color(0.24f, 0.17f, 0.13f, 0.86f)
+                            : new Color(0.11f, 0.08f, 0.07f, 0.74f);
                     }
 
                     string teamTag = isCtf ? (p.Team == TeamId.Blue ? "[СИНИЕ] " : "[КРАСНЫЕ] ") : "";
@@ -362,7 +362,7 @@ namespace MageArena.UI
             bdRt.anchorMax = Vector2.one;
             bdRt.offsetMin = Vector2.zero;
             bdRt.offsetMax = Vector2.zero;
-            _backdrop.GetComponent<Image>().color = new Color(0.02f, 0.03f, 0.06f, 0.56f);
+            _backdrop.GetComponent<Image>().color = new Color(0.03f, 0.02f, 0.018f, 0.62f);
 
             BuildServerSelectWindow();
             BuildLobbyWindow();

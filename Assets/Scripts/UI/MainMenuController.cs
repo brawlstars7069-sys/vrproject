@@ -216,7 +216,7 @@ namespace MageArena.UI
             _mapSelectPanel.gameObject.SetActive(false);
 
             // Bottom-right Nickname Input Card (for multiplayer display)
-            var nickCard = MenuUiFactory.CreatePanel(_canvas.transform, "NicknameCard", new Color(0.055f, 0.072f, 0.115f, 0.82f), withBorder: true);
+            var nickCard = MenuUiFactory.CreatePanel(_canvas.transform, "NicknameCard", MenuUiFactory.PanelBg, withBorder: true);
             nickCard.anchorMin = new Vector2(1f, 0f);
             nickCard.anchorMax = new Vector2(1f, 0f);
             nickCard.pivot = new Vector2(1f, 0f);
@@ -261,9 +261,9 @@ namespace MageArena.UI
             for (int x = 0; x < w; x++)
             {
                 float t = x / (float)(w - 1);
-                // Smooth ease-out curve from rich dark indigo-black on the left to fully transparent
-                float a = Mathf.Pow(1f - t, 1.85f) * 0.68f;
-                tex.SetPixel(x, 0, new Color(0.015f, 0.024f, 0.052f, a));
+                // Smooth ease-out curve from rich dark obsidian-brown on the left to fully transparent
+                float a = Mathf.Pow(1f - t, 1.85f) * 0.72f;
+                tex.SetPixel(x, 0, new Color(0.045f, 0.028f, 0.022f, a));
             }
             tex.Apply();
             return Sprite.Create(tex, new Rect(0, 0, w, 1), new Vector2(0.5f, 0.5f));

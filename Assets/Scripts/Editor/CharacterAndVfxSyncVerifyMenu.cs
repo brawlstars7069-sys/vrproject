@@ -330,6 +330,174 @@ namespace MageArena.EditorTools
             Debug.Log("Captured verification screenshots cleanly!");
         }
 
+        [MenuItem("MageArena/Capture HUD Verification Screenshot")]
+        public static void CaptureHudVerificationScreenshot()
+        {
+            const string outDir = "Assets/Screenshots";
+            Directory.CreateDirectory(outDir);
+
+            var camGo = new GameObject("__HudVerifyCam");
+            var cam = camGo.AddComponent<Camera>();
+            cam.clearFlags = CameraClearFlags.SolidColor;
+            cam.backgroundColor = new Color(0.14f, 0.16f, 0.18f, 1f);
+            cam.orthographic = true;
+
+            var canvasGo = new GameObject("__HudVerifyCanvas");
+            var canvas = canvasGo.AddComponent<Canvas>();
+            canvas.renderMode = RenderMode.ScreenSpaceCamera;
+            canvas.worldCamera = cam;
+            canvas.planeDistance = 1f;
+            var scaler = canvasGo.AddComponent<UnityEngine.UI.CanvasScaler>();
+            scaler.uiScaleMode = UnityEngine.UI.CanvasScaler.ScaleMode.ScaleWithScreenSize;
+            scaler.referenceResolution = new Vector2(1920f, 1080f);
+            scaler.screenMatchMode = UnityEngine.UI.CanvasScaler.ScreenMatchMode.MatchWidthOrHeight;
+            scaler.matchWidthOrHeight = 0.5f;
+
+            var hud = canvasGo.AddComponent<MageArena.Magic.MagicHudUI>();
+            var t = typeof(MageArena.Magic.MagicHudUI);
+            var bf = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
+            t.GetMethod("LoadHudSprites", bf)?.Invoke(hud, null);
+            t.GetMethod("BuildDarkFantasyHud", bf)?.Invoke(hud, null);
+
+            // Populate Storm, Water, Flame orbs + 78% HP + Status + Spell Name for visual inspection
+            var icons = (UnityEngine.UI.Image[])t.GetField("_comboOrbIcons", bf)?.GetValue(hud);
+            var frames = (UnityEngine.UI.Image[])t.GetField("_comboOrbFrames", bf)?.GetValue(hud);
+            var storm = (Sprite)t.GetField("_stormOrbSprite", bf)?.GetValue(hud);
+            var water = (Sprite)t.GetField("_waterOrbSprite", bf)?.GetValue(hud);
+            var flame = (Sprite)t.GetField("_flameOrbSprite", bf)?.GetValue(hud);
+            Sprite[] orbs = { storm, water, flame };
+            for (int i = 0; i < 3; i++)
+            {
+                if (icons != null && icons[i] != null && orbs[i] != null)
+                {
+                    icons[i].sprite = orbs[i];
+                    icons[i].enabled = true;
+                }
+                if (frames != null && frames[i] != null) frames[i].color = new Color(0.84f, 0.72f, 0.52f, 0.96f);
+            }
+            var hpFill = (UnityEngine.UI.Image)t.GetField("hpFillImage", bf)?.GetValue(hud);
+            if (hpFill != null) hpFill.fillAmount = 0.78f;
+            var hpTxt = (UnityEngine.UI.Text)t.GetField("hpText", bf)?.GetValue(hud);
+            if (hpTxt != null) hpTxt.text = "78 / 100";
+            var stTxt = (UnityEngine.UI.Text)t.GetField("playerStatusText", bf)?.GetValue(hud);
+            if (stTxt != null) { stTxt.text = "ГОРЕНИЕ 5/с (3.2с)"; stTxt.color = new Color(1f, 0.45f, 0.25f); }
+            var spTxt = (UnityEngine.UI.Text)t.GetField("spellTitleText", bf)?.GetValue(hud);
+            if (spTxt != null) spTxt.text = "Поток плазмы";
+
+            try
+            {
+                RenderCamToPng(cam, $"{outDir}/Verify_HUD_1080p.png", 1920, 1080);
+            }
+            finally
+            {
+                Object.DestroyImmediate(canvasGo);
+                Object.DestroyImmediate(camGo);
+            }
+            Debug.Log("Captured HUD verification screenshot!");
+        }
+
+        [MenuItem("MageArena/Diagnose Audio State")]
+        public static void DiagnoseAudioState()
+        {
+            Debug.Log($"[AUDIO_DIAG] EditorMasterMute={EditorUtility.audioMasterMute} | AudioListener.volume={AudioListener.volume:F2} | AudioListener.pause={AudioListener.pause} | Master={MageArena.UI.GameSettings.Volume:F2} | Effects={MageArena.UI.GameSettings.EffectsVolume:F2} | Ambient={MageArena.UI.GameSettings.AmbientVolume:F2} | Music={MageArena.UI.GameSettings.MusicVolume:F2}");
+        }
+
+        [MenuItem("MageArena/Capture 3P Status & 3D Orbs Showcase")]
+        public static void CaptureStatusAndOrbsShowcase()
+        {
+            const string outDir = "Assets/Screenshots";
+            Directory.CreateDirectory(outDir);
+
+            Vector3 origin = new Vector3(0f, 380f, 0f);
+            var root = new GameObject("__StatusOrbStage");
+            root.transform.position = origin;
+
+            var camGo = new GameObject("__ShowCam");
+            var cam = camGo.AddComponent<Camera>();
+            cam.clearFlags = CameraClearFlags.SolidColor;
+            cam.backgroundColor = new Color(0.06f, 0.07f, 0.09f, 1f);
+            cam.fieldOfView = 38f;
+            cam.nearClipPlane = 0.02f;
+
+            var lightGo = new GameObject("__ShowLight");
+            var l = lightGo.AddComponent<Light>();
+            l.type = LightType.Directional;
+            l.intensity = 1.15f;
+            lightGo.transform.rotation = Quaternion.Euler(35f, -35f, 0f);
+
+            try
+            {
+                // 1. Showcase 3 custom Blender orbs close-up (Storm left, Water center, Flame right)
+                string[] orbPaths = { "VFX/Orbs/OrbPrefab_Storm", "VFX/Orbs/OrbPrefab_Water", "VFX/Orbs/OrbPrefab_Flame" };
+                var spawnedOrbs = new System.Collections.Generic.List<GameObject>();
+                for (int i = 0; i < 3; i++)
+                {
+                    var p = Resources.Load<GameObject>(orbPaths[i]);
+                    if (p == null) continue;
+                    var inst = Object.Instantiate(p, root.transform);
+                    inst.transform.localPosition = new Vector3((i - 1) * 1.45f, 0f, 0f);
+                    inst.transform.localScale = Vector3.one * 0.9f;
+                    foreach (var ps in inst.GetComponentsInChildren<ParticleSystem>(true))
+                    {
+                        ps.Simulate(0.35f, true, true);
+                    }
+                    spawnedOrbs.Add(inst);
+                }
+                cam.transform.position = origin + new Vector3(0f, 0.25f, -3.6f);
+                cam.transform.LookAt(origin);
+                RenderCamToPng(cam, $"{outDir}/Verify_Orbs_CloseUp.png", 1280, 720);
+                foreach (var o in spawnedOrbs) Object.DestroyImmediate(o);
+
+                // 2. Showcase 3P Mage with Wet, Electrified, Burning Status VFX prefabs side by side!
+                var magePrefab = AssetDatabase.LoadAssetAtPath<GameObject>("Assets/Models/Mage/Mage.fbx");
+                var robeMat = AssetDatabase.LoadAssetAtPath<Material>(MatDir + "/Mat_Mage_Robe.mat");
+                var hoodMat = AssetDatabase.LoadAssetAtPath<Material>(MatDir + "/Mat_Mage_HoodVoid.mat");
+                var trouserMat = AssetDatabase.LoadAssetAtPath<Material>(MatDir + "/Mat_Mage_Trousers.mat");
+                AnimationClip idle = LoadFirstClip("Assets/Kevin Iglesias/Human Animations/Animations/Male/Idles/HumanM@Idle01.fbx");
+
+                string[] statusPaths = { "VFX/Status/VFX_Status_Wet", "VFX/Status/VFX_Status_Electrified", "VFX/Status/VFX_Status_Burning" };
+                for (int i = 0; i < 3; i++)
+                {
+                    var wrap = new GameObject($"MageStatus_{i}");
+                    wrap.transform.SetParent(root.transform, false);
+                    wrap.transform.localPosition = new Vector3((i - 1) * 1.75f, 0f, 0f);
+                    wrap.transform.localRotation = Quaternion.Euler(0f, 180f, 0f);
+                    if (magePrefab != null)
+                    {
+                        var m = (GameObject)PrefabUtility.InstantiatePrefab(magePrefab, wrap.transform);
+                        ApplyMageMaterialsAndAnim(m, null, robeMat, hoodMat, trouserMat, null);
+                        if (idle != null) idle.SampleAnimation(m, 0.3f + i * 0.2f);
+                    }
+                    var sp = Resources.Load<GameObject>(statusPaths[i]);
+                    if (sp != null)
+                    {
+                        var vfx = Object.Instantiate(sp, wrap.transform);
+                        vfx.transform.localPosition = new Vector3(0f, 0.95f, 0f);
+                        var rig = vfx.GetComponent<MageArena.Visuals.StatusLightningArcRig>();
+                        if (rig != null)
+                        {
+                            typeof(MageArena.Visuals.StatusLightningArcRig).GetMethod("Awake", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)?.Invoke(rig, null);
+                            typeof(MageArena.Visuals.StatusLightningArcRig).GetMethod("ReseedArcs", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)?.Invoke(rig, null);
+                        }
+                        foreach (var ps in vfx.GetComponentsInChildren<ParticleSystem>(true))
+                        {
+                            ps.Simulate(0.6f, true, true);
+                        }
+                    }
+                }
+                cam.transform.position = origin + new Vector3(0f, 1.15f, -4.6f);
+                cam.transform.LookAt(origin + new Vector3(0f, 1.0f, 0f));
+                RenderCamToPng(cam, $"{outDir}/Verify_3P_StatusVFX.png", 1280, 720);
+            }
+            finally
+            {
+                Object.DestroyImmediate(root);
+                Object.DestroyImmediate(camGo);
+                Object.DestroyImmediate(lightGo);
+            }
+            Debug.Log("Captured 3P Status VFX & 3D Orbs Showcase!");
+        }
+
         private static AnimationClip LoadFirstClip(string path)
         {
             var assets = AssetDatabase.LoadAllAssetsAtPath(path);

@@ -773,5 +773,21 @@ namespace MageArena.Movement
             float nextZ = Mathf.Lerp(currentZ, targetRoll, 12f * Time.deltaTime);
             playerCamera.transform.localEulerAngles = new Vector3(euler.x, euler.y, nextZ);
         }
+
+        private void OnControllerColliderHit(ControllerColliderHit hit)
+        {
+            if (hit.collider == null) return;
+            var limb = hit.collider.GetComponent<MageArena.Visuals.MageRagdollLimb>();
+            if (limb == null || limb.Corpse == null) return;
+
+            Vector3 pushDir = hit.moveDirection;
+            pushDir.y = 0f;
+            if (pushDir.sqrMagnitude < 0.01f) pushDir = transform.forward;
+            pushDir.Normalize();
+
+            float speed = Mathf.Max(HorizontalSpeed, 4.5f);
+            float kickMult = _isSliding ? 2.1f : (_isSprinting ? 1.55f : 1.15f);
+            limb.Corpse.ApplyPlayerKick(limb.Body, pushDir * (speed * kickMult));
+        }
     }
 }

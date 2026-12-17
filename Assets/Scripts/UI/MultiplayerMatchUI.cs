@@ -269,7 +269,9 @@ namespace MageArena.UI
             _canvas = MenuUiFactory.CreateOverlayCanvas("MultiplayerMatchCanvas", 60);
 
             // --- TOP-CENTER MATCH TIMER / CTF SCORE BAR ---
-            var topBar = MenuUiFactory.CreatePanel(_canvas.transform, "TopMatchBar", new Color(0.05f, 0.07f, 0.11f, 0.78f), true);
+            var topBar = MenuUiFactory.CreatePanel(_canvas.transform, "TopMatchBar", new Color(0.065f, 0.048f, 0.042f, 0.84f), true);
+            var topOutline = topBar.GetComponent<Outline>();
+            if (topOutline != null) topOutline.effectColor = new Color(0.58f, 0.45f, 0.27f, 0.68f);
             topBar.anchorMin = new Vector2(0.5f, 1f);
             topBar.anchorMax = new Vector2(0.5f, 1f);
             topBar.pivot = new Vector2(0.5f, 1f);
@@ -290,7 +292,9 @@ namespace MageArena.UI
             _leaderText.rectTransform.sizeDelta = new Vector2(0f, 20f);
 
             // --- CTF EVENT ANNOUNCEMENT BANNER ---
-            var annPanel = MenuUiFactory.CreatePanel(_canvas.transform, "CtfAnnouncementBanner", new Color(0.05f, 0.07f, 0.11f, 0.80f), true);
+            var annPanel = MenuUiFactory.CreatePanel(_canvas.transform, "CtfAnnouncementBanner", new Color(0.065f, 0.048f, 0.042f, 0.86f), true);
+            var annOutline = annPanel.GetComponent<Outline>();
+            if (annOutline != null) annOutline.effectColor = new Color(0.58f, 0.45f, 0.27f, 0.68f);
             annPanel.anchorMin = new Vector2(0.5f, 1f);
             annPanel.anchorMax = new Vector2(0.5f, 1f);
             annPanel.pivot = new Vector2(0.5f, 1f);
@@ -303,7 +307,9 @@ namespace MageArena.UI
             _ctfAnnouncementBanner.SetActive(false);
 
             // --- CTF [F] INTERACTION PROMPT ---
-            var promptPanel = MenuUiFactory.CreatePanel(_canvas.transform, "CtfPromptBanner", new Color(0.06f, 0.09f, 0.14f, 0.82f), true);
+            var promptPanel = MenuUiFactory.CreatePanel(_canvas.transform, "CtfPromptBanner", new Color(0.065f, 0.048f, 0.042f, 0.86f), true);
+            var promptOutline = promptPanel.GetComponent<Outline>();
+            if (promptOutline != null) promptOutline.effectColor = new Color(0.58f, 0.45f, 0.27f, 0.68f);
             promptPanel.anchorMin = new Vector2(0.5f, 0.5f);
             promptPanel.anchorMax = new Vector2(0.5f, 0.5f);
             promptPanel.pivot = new Vector2(0.5f, 0.5f);

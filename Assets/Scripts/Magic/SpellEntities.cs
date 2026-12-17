@@ -524,6 +524,12 @@ namespace MageArena.Magic
         {
             if (_hitTriggered) return;
             _hitTriggered = true;
+            Vector3 projDir = _velocity.sqrMagnitude > 0.01f ? _velocity.normalized : transform.forward;
+            if (hitTarget != null)
+            {
+                hitTarget.RecordDeathImpulse(projDir * 18f + Vector3.up * 11f, UnityEngine.Random.onUnitSphere * 14f);
+            }
+            MageArena.Visuals.MageRagdollCorpse.ApplyAreaImpulseToCorpses(pos, Mathf.Max(2.4f, _radius * 4.5f), 16f, 11f, 14f);
             SpellVfxHelper.SpawnPrefabOrBurst(_hitVfxPrefab, pos, _color, _radius * 2.4f, 0.35f, _cfg);
             if (_hitSfx != null) SpellAudioPlayer.PlayAt(_hitSfx, pos, _sfxVolume);
             _onHit?.Invoke(pos, hitTarget);
@@ -785,9 +791,11 @@ namespace MageArena.Magic
                 if (!_enteredTargets.Add(target)) continue;
 
                 target.Model.RemoveBurning(true, _cfg);
+                target.RecordDeathImpulse(transform.forward * 22f + Vector3.up * 13f, UnityEngine.Random.onUnitSphere * 14f);
                 float dmg = isOwner ? _dps * _ownerDamageMultiplier : _dps;
                 target.Model.DealDamage(dmg, isOwner, _cfg, _cfg.waterColor, "TSUNAMI");
             }
+            MageArena.Visuals.MageRagdollCorpse.ApplyDirectionalImpulseToCorpses(transform.position, _radius + 1.0f, transform.forward * 16f + Vector3.up * 9f, 12f);
         }
 
         private void ApplyWhirlpoolPull()
@@ -829,6 +837,7 @@ namespace MageArena.Magic
                     target.Model.RemoveWet();
                     target.Model.ApplyExternalSlow(_slowPercent, _tickInterval + 0.25f);
                     target.Model.ApplyBurning(_cfg.burningDefaultDps, _cfg.burningDefaultDuration, 1, isOwner);
+                    target.RecordDeathImpulse(Vector3.up * 12f + UnityEngine.Random.onUnitSphere * 6f, UnityEngine.Random.onUnitSphere * 12f);
                     target.Model.DealDamage(dmg, isOwner, _cfg, _color, "LAVA");
                 }
                 else if (_kind == HazardKind.ElectricWhirlpool)
@@ -840,8 +849,13 @@ namespace MageArena.Magic
                     }
                     target.Model.RemoveBurning(true, _cfg);
                     target.Model.ApplyWet(_cfg.wetDefaultDuration, 0);
+                    target.RecordDeathImpulse(Vector3.up * 17f + UnityEngine.Random.onUnitSphere * 10f, UnityEngine.Random.onUnitSphere * 18f);
                     target.Model.DealDamage(dmg, isOwner, _cfg, _cfg.stormColor, "VORTEX");
                 }
+            }
+            if (_kind == HazardKind.ElectricWhirlpool)
+            {
+                MageArena.Visuals.MageRagdollCorpse.ApplyAreaImpulseToCorpses(transform.position, _radius + 1.0f, 5f, 9f, 16f);
             }
         }
     }
@@ -961,10 +975,20 @@ namespace MageArena.Magic
                 {
                     target.ApplyStun(0.4f);
                     target.ApplyUpwardLaunch(_upwardLaunch);
+                    Vector3 outDir = -toCenter;
+                    if (outDir.sqrMagnitude < 0.01f) outDir = UnityEngine.Random.onUnitSphere;
+                    outDir.y = 0f;
+                    target.RecordDeathImpulse(outDir.normalized * 8f + Vector3.up * 28f, UnityEngine.Random.onUnitSphere * 24f);
                     float tickDmg = (_totalDamage / _duration) * tickDt * (isOwner ? _ownerDamageMultiplier : 1f);
                     target.Model.DealDamage(tickDmg, isOwner, _cfg, _cfg.flameColor, "TORNADO");
                     target.Model.ApplyBurning(_burnDps, _burnDuration, 1, isOwner);
                 }
+            }
+
+            if (doTick)
+            {
+                // Continuously rocket & spin any dead ragdoll corpses caught inside the Fire Tornado!
+                MageArena.Visuals.MageRagdollCorpse.ApplyAreaImpulseToCorpses(transform.position, _radius + 1.5f, 7f, 16f, 22f);
             }
 
             if (finished)

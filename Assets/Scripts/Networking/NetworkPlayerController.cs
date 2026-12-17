@@ -41,6 +41,8 @@ namespace MageArena.Multiplayer
         // Server-authoritative combat, life, team & CTF flag state
         public readonly NetworkVariable<float> NetHp = new NetworkVariable<float>(
             100f, NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Server);
+        public readonly NetworkVariable<byte> NetPrimaryStatus = new NetworkVariable<byte>(
+            0, NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Server);
         public readonly NetworkVariable<bool> IsDead = new NetworkVariable<bool>(
             false, NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Server);
         public readonly NetworkVariable<float> RespawnCountdown = new NetworkVariable<float>(
@@ -79,6 +81,7 @@ namespace MageArena.Multiplayer
         private Canvas _nameplateCanvas;
         private Text _nameplateText;
         private Image _nameplateHpFill;
+        private MageRagdollCorpse _activeCorpse;
         private float _sendAccum;
 
         private const byte FlagGrounded = 1 << 0;
@@ -107,6 +110,7 @@ namespace MageArena.Multiplayer
             }
 
             NetHp.OnValueChanged += HandleNetHpChanged;
+            NetPrimaryStatus.OnValueChanged += HandleNetStatusChanged;
             IsDead.OnValueChanged += HandleIsDeadChanged;
             NetTeam.OnValueChanged += HandleNetTeamChanged;
             NetCarriedFlagTeam.OnValueChanged += HandleCarriedFlagChanged;
@@ -127,6 +131,7 @@ namespace MageArena.Multiplayer
         public override void OnNetworkDespawn()
         {
             NetHp.OnValueChanged -= HandleNetHpChanged;
+            NetPrimaryStatus.OnValueChanged -= HandleNetStatusChanged;
             IsDead.OnValueChanged -= HandleIsDeadChanged;
             NetTeam.OnValueChanged -= HandleNetTeamChanged;
             NetCarriedFlagTeam.OnValueChanged -= HandleCarriedFlagChanged;
@@ -136,6 +141,7 @@ namespace MageArena.Multiplayer
                 spellCaster.OnNetworkSpellCast -= HandleLocalSpellCast;
                 spellCaster.OnNetworkMeleeAttack -= HandleLocalMeleeAttack;
             }
+            DespawnCorpse();
         }
 
         private void CacheReferences()
@@ -343,9 +349,15 @@ namespace MageArena.Multiplayer
             {
                 NetHp.Value = curHp;
             }
+            byte stByte = (byte)combatTarget.Model.PrimaryStatus;
+            if (NetPrimaryStatus.Value != stByte)
+            {
+                NetPrimaryStatus.Value = stByte;
+            }
 
             if (curHp <= 0f)
             {
+                SpawnDeathRagdollClientRpc(combatTarget.LastHitImpulse, combatTarget.LastHitTorque);
                 IsDead.Value = true;
                 if (NetCarriedFlagTeam.Value != 0)
                 {
@@ -443,8 +455,50 @@ namespace MageArena.Multiplayer
             }
         }
 
+        private void HandleNetStatusChanged(byte _, byte newStatus)
+        {
+            if (IsServer || combatTarget == null || combatTarget.Model == null) return;
+            var st = (PrimaryStatusType)newStatus;
+            if (st == PrimaryStatusType.None)
+            {
+                combatTarget.Model.RemoveAllDebuffs();
+            }
+            else if (st == PrimaryStatusType.Wet)
+            {
+                combatTarget.Model.ApplyWet(6f, 0);
+            }
+            else if (st == PrimaryStatusType.Burning)
+            {
+                combatTarget.Model.ApplyBurning(5f, 5f, 1, false);
+            }
+            else if (st == PrimaryStatusType.Electrified)
+            {
+                combatTarget.Model.ApplyElectrified(5f);
+            }
+        }
+
+        [Rpc(SendTo.Everyone)]
+        private void SpawnDeathRagdollClientRpc(Vector3 impulse, Vector3 torque)
+        {
+            DespawnCorpse();
+            _activeCorpse = MageRagdollCorpse.SpawnFromVisual(visualSync, impulse, torque);
+        }
+
+        private void DespawnCorpse()
+        {
+            if (_activeCorpse != null)
+            {
+                Destroy(_activeCorpse.gameObject);
+                _activeCorpse = null;
+            }
+        }
+
         private void HandleIsDeadChanged(bool _, bool dead)
         {
+            if (!dead)
+            {
+                DespawnCorpse();
+            }
             if (visualSync != null) visualSync.gameObject.SetActive(!dead);
             if (fpsArms != null && IsOwner) fpsArms.gameObject.SetActive(!dead);
             if (_cc != null) _cc.enabled = !dead;
