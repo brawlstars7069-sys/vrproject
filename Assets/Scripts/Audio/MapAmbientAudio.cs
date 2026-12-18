@@ -56,7 +56,7 @@ namespace MageArena.Audio
         private static void EnsureForScene(Scene scene)
         {
             if (!scene.IsValid()) return;
-            if (scene.name == "MainMenu" || scene.name == "MainMenuScene") return;
+            if (scene.name == "MainMenu" || scene.name == "MainMenuScene" || scene.name == "AlchemyMenuScene") return;
             if (_instance != null) return;
             if (FindAnyObjectByType<MapAmbientAudio>() != null) return;
 

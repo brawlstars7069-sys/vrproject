@@ -4,6 +4,13 @@ using UnityEngine;
 
 namespace MageArena.UI
 {
+    public enum AspectRatioMode
+    {
+        Ratio16x9 = 0,
+        Ratio16x10 = 1,
+        Ratio4x3 = 2
+    }
+
     [Unity.Scripting.LifecycleManagement.NoAutoStaticsCleanup]
     public static class GameSettings
     {
@@ -15,6 +22,8 @@ namespace MageArena.UI
         private const string ResWidthKey = "MageArena.ResWidth";
         private const string ResHeightKey = "MageArena.ResHeight";
         private const string ScreenModeKey = "MageArena.ScreenMode";
+        private const string AspectRatioKey = "MageArena.AspectRatio";
+        private const string StretchAspectKey = "MageArena.StretchAspect";
         private const string FpsLimitKey = "MageArena.FpsLimit";
         private const string ShowFpsKey = "MageArena.ShowFps";
         private const string PlayerNameKey = "MageArena.PlayerName";
@@ -28,6 +37,8 @@ namespace MageArena.UI
         public const float DefaultSensitivity = 0.14f;
         public const int DefaultFpsLimit = -1; // Unlimited
         public const FullScreenMode DefaultScreenMode = FullScreenMode.FullScreenWindow;
+        public const AspectRatioMode DefaultAspectRatio = AspectRatioMode.Ratio16x9;
+        public const bool DefaultStretchAspect = false;
         public const bool DefaultShowFps = false;
         public const float MinSensitivity = 0.04f;
         public const float MaxSensitivity = 0.45f;
@@ -44,6 +55,8 @@ namespace MageArena.UI
         private static int _resWidth;
         private static int _resHeight;
         private static FullScreenMode _screenMode = DefaultScreenMode;
+        private static AspectRatioMode _aspectRatio = DefaultAspectRatio;
+        private static bool _stretchAspect = DefaultStretchAspect;
         private static int _fpsLimit = DefaultFpsLimit;
         private static bool _showFps = DefaultShowFps;
         private static string _playerName = DefaultPlayerName;
@@ -64,6 +77,8 @@ namespace MageArena.UI
             _resWidth = 0;
             _resHeight = 0;
             _screenMode = DefaultScreenMode;
+            _aspectRatio = DefaultAspectRatio;
+            _stretchAspect = DefaultStretchAspect;
             _fpsLimit = DefaultFpsLimit;
             _showFps = DefaultShowFps;
             _playerName = DefaultPlayerName;
@@ -255,6 +270,44 @@ namespace MageArena.UI
             return list;
         }
 
+        public static AspectRatioMode AspectRatio
+        {
+            get { EnsureLoaded(); return _aspectRatio; }
+            set
+            {
+                EnsureLoaded();
+                if (_aspectRatio == value) return;
+                _aspectRatio = value;
+                PlayerPrefs.SetInt(AspectRatioKey, (int)_aspectRatio);
+                PlayerPrefs.Save();
+                OnSettingsChanged?.Invoke();
+            }
+        }
+
+        public static bool StretchAspect
+        {
+            get { EnsureLoaded(); return _stretchAspect; }
+            set
+            {
+                EnsureLoaded();
+                if (_stretchAspect == value) return;
+                _stretchAspect = value;
+                PlayerPrefs.SetInt(StretchAspectKey, _stretchAspect ? 1 : 0);
+                PlayerPrefs.Save();
+                OnSettingsChanged?.Invoke();
+            }
+        }
+
+        public static float GetTargetAspectValue(AspectRatioMode mode)
+        {
+            return mode switch
+            {
+                AspectRatioMode.Ratio4x3 => 4f / 3f,
+                AspectRatioMode.Ratio16x10 => 16f / 10f,
+                _ => 16f / 9f
+            };
+        }
+
         public static int FpsLimit
         {
             get { EnsureLoaded(); return _fpsLimit; }
@@ -302,6 +355,8 @@ namespace MageArena.UI
             _resWidth = Screen.currentResolution.width;
             _resHeight = Screen.currentResolution.height;
             _screenMode = DefaultScreenMode;
+            _aspectRatio = DefaultAspectRatio;
+            _stretchAspect = DefaultStretchAspect;
             _fpsLimit = DefaultFpsLimit;
             _showFps = DefaultShowFps;
 
@@ -320,6 +375,8 @@ namespace MageArena.UI
             PlayerPrefs.SetInt(ResWidthKey, _resWidth);
             PlayerPrefs.SetInt(ResHeightKey, _resHeight);
             PlayerPrefs.SetInt(ScreenModeKey, (int)_screenMode);
+            PlayerPrefs.SetInt(AspectRatioKey, (int)_aspectRatio);
+            PlayerPrefs.SetInt(StretchAspectKey, 0);
             PlayerPrefs.SetInt(FpsLimitKey, _fpsLimit);
             PlayerPrefs.SetInt(ShowFpsKey, 0);
             PlayerPrefs.Save();
@@ -401,6 +458,9 @@ namespace MageArena.UI
             _resWidth = PlayerPrefs.GetInt(ResWidthKey, 0);
             _resHeight = PlayerPrefs.GetInt(ResHeightKey, 0);
             _screenMode = (FullScreenMode)PlayerPrefs.GetInt(ScreenModeKey, (int)DefaultScreenMode);
+            int savedAspect = PlayerPrefs.GetInt(AspectRatioKey, (int)DefaultAspectRatio);
+            _aspectRatio = Enum.IsDefined(typeof(AspectRatioMode), savedAspect) ? (AspectRatioMode)savedAspect : DefaultAspectRatio;
+            _stretchAspect = PlayerPrefs.GetInt(StretchAspectKey, DefaultStretchAspect ? 1 : 0) == 1;
             _fpsLimit = PlayerPrefs.GetInt(FpsLimitKey, DefaultFpsLimit);
             _showFps = PlayerPrefs.GetInt(ShowFpsKey, DefaultShowFps ? 1 : 0) == 1;
             _playerName = SanitizeName(PlayerPrefs.GetString(PlayerNameKey, DefaultPlayerName));

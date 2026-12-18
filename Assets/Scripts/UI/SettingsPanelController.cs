@@ -19,6 +19,12 @@ namespace MageArena.UI
             FullScreenMode.FullScreenWindow,
             FullScreenMode.Windowed
         };
+        private static readonly AspectRatioMode[] AspectPresets =
+        {
+            AspectRatioMode.Ratio16x9,
+            AspectRatioMode.Ratio16x10,
+            AspectRatioMode.Ratio4x3
+        };
 
         private Button _audioTabBtn;
         private Button _graphicsTabBtn;
@@ -38,6 +44,9 @@ namespace MageArena.UI
 
         private Text _screenModeValueText;
         private Text _resValueText;
+        private Text _aspectValueText;
+        private Text _stretchBtnText;
+        private Image _stretchBtnImg;
         private Text _fpsLimitValueText;
         private Text _showFpsBtnText;
         private Image _showFpsBtnImg;
@@ -45,6 +54,7 @@ namespace MageArena.UI
         private List<Vector2Int> _resolutions;
         private int _screenModeIndex;
         private int _resIndex;
+        private int _aspectIndex;
         private int _fpsIndex;
 
         public void Initialize(
@@ -57,6 +67,8 @@ namespace MageArena.UI
             Slider sensSlider, Text sensText,
             Button screenModePrevBtn, Button screenModeNextBtn, Text screenModeValueText,
             Button resPrevBtn, Button resNextBtn, Text resValueText,
+            Button aspectPrevBtn, Button aspectNextBtn, Text aspectValueText,
+            Button stretchToggleBtn, Text stretchBtnText, Image stretchBtnImg,
             Button fpsPrevBtn, Button fpsNextBtn, Text fpsLimitValueText,
             Button showFpsToggleBtn, Text showFpsBtnText, Image showFpsBtnImg,
             Button resetBtn, Button closeBtn, Action onClose)
@@ -79,6 +91,9 @@ namespace MageArena.UI
 
             _screenModeValueText = screenModeValueText;
             _resValueText = resValueText;
+            _aspectValueText = aspectValueText;
+            _stretchBtnText = stretchBtnText;
+            _stretchBtnImg = stretchBtnImg;
             _fpsLimitValueText = fpsLimitValueText;
             _showFpsBtnText = showFpsBtnText;
             _showFpsBtnImg = showFpsBtnImg;
@@ -98,6 +113,9 @@ namespace MageArena.UI
             screenModeNextBtn.onClick.AddListener(() => StepScreenMode(1));
             resPrevBtn.onClick.AddListener(() => StepResolution(-1));
             resNextBtn.onClick.AddListener(() => StepResolution(1));
+            aspectPrevBtn.onClick.AddListener(() => StepAspect(-1));
+            aspectNextBtn.onClick.AddListener(() => StepAspect(1));
+            stretchToggleBtn.onClick.AddListener(() => GameSettings.StretchAspect = !GameSettings.StretchAspect);
             fpsPrevBtn.onClick.AddListener(() => StepFpsLimit(-1));
             fpsNextBtn.onClick.AddListener(() => StepFpsLimit(1));
             showFpsToggleBtn.onClick.AddListener(() => GameSettings.ShowFps = !GameSettings.ShowFps);
@@ -165,6 +183,12 @@ namespace MageArena.UI
             GameSettings.SetResolution(r.x, r.y);
         }
 
+        private void StepAspect(int delta)
+        {
+            _aspectIndex = (_aspectIndex + delta + AspectPresets.Length) % AspectPresets.Length;
+            GameSettings.AspectRatio = AspectPresets[_aspectIndex];
+        }
+
         private void StepFpsLimit(int delta)
         {
             _fpsIndex = (_fpsIndex + delta + FpsPresets.Length) % FpsPresets.Length;
@@ -206,6 +230,31 @@ namespace MageArena.UI
             if (_resValueText != null)
             {
                 _resValueText.text = $"{curW} × {curH}";
+            }
+
+            // Sync Aspect Ratio index & label
+            var curAspect = GameSettings.AspectRatio;
+            int foundAspect = Array.IndexOf(AspectPresets, curAspect);
+            _aspectIndex = foundAspect >= 0 ? foundAspect : 0;
+            if (_aspectValueText != null)
+            {
+                _aspectValueText.text = curAspect == AspectRatioMode.Ratio4x3
+                    ? "4:3"
+                    : (curAspect == AspectRatioMode.Ratio16x10 ? "16:10" : "16:9");
+            }
+
+            // Sync Stretch Aspect checkbox toggle
+            bool stretch = GameSettings.StretchAspect;
+            if (_stretchBtnText != null)
+            {
+                _stretchBtnText.text = stretch ? "✓ Растягивать" : "Полосы";
+                _stretchBtnText.color = stretch ? MenuUiFactory.AccentGold : MenuUiFactory.TextMuted;
+            }
+            if (_stretchBtnImg != null)
+            {
+                _stretchBtnImg.color = stretch
+                    ? new Color(1.0f, 0.86f, 0.74f, 0.98f)
+                    : new Color(0.75f, 0.70f, 0.66f, 0.90f);
             }
 
             // Sync FPS Limit index & label

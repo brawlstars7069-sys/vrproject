@@ -2,6 +2,7 @@ using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.InputSystem;
 using UnityEngine.Rendering;
+using UnityEngine.Rendering.Universal;
 using MageArena.Movement;
 
 namespace MageArena.Visuals
@@ -53,6 +54,7 @@ namespace MageArena.Visuals
 
         private CharacterController _controller;
         private Component _clothPhysics;
+        private MageBodyEmotes _emoteRig;
         private float _slideBlend;
         private float _currentVisualYOffset;
         private string _debugPoseOverride;
@@ -218,8 +220,20 @@ namespace MageArena.Visuals
         private Renderer[] _carriedFlag3PCloth;
         private Renderer[] _carriedFlag3PAllRenderers;
 
+        private MageHoodEyesController FindHoodEyesController()
+        {
+            var eyes = GetComponentInChildren<MageHoodEyesController>(true);
+            if (eyes == null) eyes = GetComponentInParent<MageHoodEyesController>(true);
+            return eyes;
+        }
+
         public void SetTeamRobeBlue(bool isBlue)
         {
+            if (isBlue != _isBlueTeamRobe || _originalBodyMaterials.Count == 0)
+            {
+                var eyes = FindHoodEyesController();
+                if (eyes != null) eyes.SetBlueTeam(isBlue);
+            }
             if (_isBlueTeamRobe == isBlue && _originalBodyMaterials.Count > 0) return;
             _isBlueTeamRobe = isBlue;
 
@@ -233,6 +247,7 @@ namespace MageArena.Visuals
             {
                 if (r == null) continue;
                 if (_carriedFlag3P != null && r.transform.IsChildOf(_carriedFlag3P.transform)) continue;
+                if (r.gameObject.name.Contains("HoodEye") || r.gameObject.name.Contains("HoodVoid")) continue;
 
                 if (!_originalBodyMaterials.ContainsKey(r))
                 {
@@ -249,7 +264,11 @@ namespace MageArena.Visuals
                     var mats = new Material[orig.Length];
                     for (int i = 0; i < orig.Length; i++)
                     {
-                        bool isRobe = orig[i] != null && !orig[i].name.Contains("HoodVoid") && (orig[i].name.Contains("Robe") || orig[i].name.Contains("Mage"));
+                        bool isRobe = orig[i] != null
+                            && !orig[i].name.Contains("HoodVoid")
+                            && !orig[i].name.Contains("Trousers")
+                            && !r.gameObject.name.Contains("Trousers")
+                            && (orig[i].name.Contains("Robe") || orig[i].name.Contains("Mage"));
                         mats[i] = isRobe ? blueMat : orig[i];
                     }
                     r.sharedMaterials = mats;
@@ -333,6 +352,7 @@ namespace MageArena.Visuals
                 _rightUpperArm = animator.GetBoneTransform(HumanBodyBones.RightUpperArm);
                 _rightLowerArm = animator.GetBoneTransform(HumanBodyBones.RightLowerArm);
                 _rightHand = animator.GetBoneTransform(HumanBodyBones.RightHand);
+                if (movement != null) _emoteRig = new MageBodyEmotes(animator, transform);
 
                 var pts = new List<Transform>();
                 AddIfNotNull(pts, animator.GetBoneTransform(HumanBodyBones.LeftLowerLeg));
@@ -350,6 +370,7 @@ namespace MageArena.Visuals
 
         private void Update()
         {
+            _emoteRig?.Restore();
             if (IsRemoteProxy)
             {
                 transform.localRotation = Quaternion.identity;
@@ -424,11 +445,14 @@ namespace MageArena.Visuals
             }
         }
 
+        private void OnDisable() => _emoteRig?.Restore();
+
         private void LateUpdate()
         {
             ApplyLivingSecondaryPosture();
             ApplySlidePoseAndGrounding(instant: false);
             ApplyFlagCarryPose3P();
+            if (_emoteRig != null && movement != null) _emoteRig.Apply(movement.Emotes.Pose);
 
             // Only run legacy fallback skirt pushout if MageClothPhysics is not installed
             if (_clothPhysics == null)
@@ -650,9 +674,16 @@ namespace MageArena.Visuals
             {
                 if (r != null)
                 {
+                    if (r.gameObject.name.Contains("HoodEye") || r.gameObject.name.Contains("HoodVoid_"))
+                    {
+                        r.enabled = thirdPersonView;
+                        continue;
+                    }
                     r.shadowCastingMode = mode;
                 }
             }
+            var eyesCtrl = FindHoodEyesController();
+            if (eyesCtrl != null) eyesCtrl.SetVisible(thirdPersonView);
             if (_carriedFlag3PAllRenderers != null)
             {
                 foreach (Renderer r in _carriedFlag3PAllRenderers)
@@ -661,9 +692,22 @@ namespace MageArena.Visuals
                 }
             }
 
-            if (cameraTransform != null && !thirdPersonView && !IsRemoteProxy)
+            if (cameraTransform != null && !IsRemoteProxy)
             {
-                cameraTransform.localPosition = firstPersonCamLocalPos;
+                if (!thirdPersonView)
+                {
+                    cameraTransform.localPosition = firstPersonCamLocalPos;
+                }
+                var cam = cameraTransform.GetComponent<Camera>();
+                if (cam != null)
+                {
+                    var camData = cam.GetUniversalAdditionalCameraData();
+                    if (camData != null)
+                    {
+                        camData.renderPostProcessing = true;
+                        camData.volumeLayerMask = ~0;
+                    }
+                }
             }
         }
     }

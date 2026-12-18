@@ -174,9 +174,9 @@ namespace MageArena.Multiplayer
 
             OnSessionEnded?.Invoke();
 
-            if (SceneManager.GetActiveScene().name != "MainMenuScene")
+            if (SceneManager.GetActiveScene().name != "AlchemyMenuScene")
             {
-                SceneManager.LoadScene("MainMenuScene");
+                SceneManager.LoadScene("AlchemyMenuScene");
             }
         }
 

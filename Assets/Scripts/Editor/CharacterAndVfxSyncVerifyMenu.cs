@@ -10,6 +10,124 @@ namespace MageArena.EditorTools
     {
         private const string MatDir = "Assets/Models/Mage/Materials";
 
+        [MenuItem("MageArena/Verify/Capture Playtest Fix Showcase")]
+        public static void CapturePlaytestFixesShowcase()
+        {
+            const string outDir = "Assets/Screenshots";
+            Directory.CreateDirectory(outDir);
+
+            var prefab = AssetDatabase.LoadAssetAtPath<GameObject>("Assets/Prefabs/NetworkMagePlayer.prefab");
+            var blueRobe = AssetDatabase.LoadAssetAtPath<Material>("Assets/Resources/CTF/Mat_Mage_Robe_Blue.mat");
+            var darkProfile = AssetDatabase.LoadAssetAtPath<UnityEngine.Rendering.VolumeProfile>("Assets/Configs/DarkFantasy_VolumeProfile.asset");
+
+            var stage = new GameObject("_TempPlaytestVerifyStage");
+            stage.transform.position = new Vector3(0f, 300f, 0f);
+
+            var floor = GameObject.CreatePrimitive(PrimitiveType.Plane);
+            floor.transform.SetParent(stage.transform, false);
+            floor.transform.localScale = new Vector3(2f, 1f, 2f);
+
+            var volGo = new GameObject("TempDarkVolume");
+            volGo.transform.SetParent(stage.transform, false);
+            var vol = volGo.AddComponent<UnityEngine.Rendering.Volume>();
+            vol.isGlobal = true;
+            vol.priority = 500f;
+            vol.sharedProfile = darkProfile;
+
+            var sunGo = new GameObject("TempSun");
+            sunGo.transform.SetParent(stage.transform, false);
+            sunGo.transform.rotation = Quaternion.Euler(35f, -30f, 0f);
+            var sun = sunGo.AddComponent<Light>();
+            sun.type = LightType.Directional;
+            sun.intensity = 1.0f;
+            sun.color = new Color(0.88f, 0.90f, 1.0f);
+
+            var redFront = (GameObject)PrefabUtility.InstantiatePrefab(prefab);
+            redFront.transform.SetParent(stage.transform, false);
+            redFront.transform.localPosition = new Vector3(-1.35f, 0f, 0f);
+            redFront.transform.localRotation = Quaternion.Euler(0f, 180f, 0f);
+
+            var redBack = (GameObject)PrefabUtility.InstantiatePrefab(prefab);
+            redBack.transform.SetParent(stage.transform, false);
+            redBack.transform.localPosition = new Vector3(0f, 0f, 0.25f);
+            redBack.transform.localRotation = Quaternion.Euler(0f, 20f, 0f);
+
+            var blueFront = (GameObject)PrefabUtility.InstantiatePrefab(prefab);
+            blueFront.transform.SetParent(stage.transform, false);
+            blueFront.transform.localPosition = new Vector3(1.35f, 0f, 0f);
+            blueFront.transform.localRotation = Quaternion.Euler(0f, 180f, 0f);
+
+            // Apply exact runtime SetTeamRobeBlue rule (excluding Trousers!)
+            foreach (var r in blueFront.GetComponentsInChildren<Renderer>(true))
+            {
+                var mats = r.sharedMaterials;
+                bool changed = false;
+                for (int i = 0; i < mats.Length; i++)
+                {
+                    if (mats[i] != null && !mats[i].name.Contains("Trousers") && !r.gameObject.name.Contains("Trousers") &&
+                        (mats[i].name.Contains("Robe") || mats[i].name.Contains("Mage") || mats[i].name.Contains("Sleeve")))
+                    {
+                        mats[i] = blueRobe;
+                        changed = true;
+                    }
+                }
+                if (changed) r.sharedMaterials = mats;
+            }
+
+            foreach (var c in stage.GetComponentsInChildren<Camera>(true)) c.enabled = false;
+            foreach (var r in stage.GetComponentsInChildren<Renderer>(true))
+            {
+                if (r.gameObject.name.Contains("FPS") || r.gameObject.name.Contains("Arms") || r.gameObject.name.Contains("Hands"))
+                    r.enabled = false;
+            }
+
+            var camGo = new GameObject("TempVerifyCam");
+            camGo.transform.SetParent(stage.transform, false);
+            var cam = camGo.AddComponent<Camera>();
+            cam.clearFlags = CameraClearFlags.SolidColor;
+            cam.backgroundColor = new Color(0.11f, 0.13f, 0.17f, 1f);
+            cam.fieldOfView = 36f;
+            var urp = camGo.AddComponent<UnityEngine.Rendering.Universal.UniversalAdditionalCameraData>();
+            urp.renderPostProcessing = true;
+            urp.volumeLayerMask = ~0;
+
+            var rt = new RenderTexture(1280, 720, 24);
+            cam.targetTexture = rt;
+
+            void Snap(string fileName, Vector3 localCamPos, Vector3 localLookTarget)
+            {
+                camGo.transform.localPosition = localCamPos;
+                camGo.transform.LookAt(stage.transform.position + localLookTarget);
+                cam.Render();
+                RenderTexture.active = rt;
+                var tex = new Texture2D(1280, 720, TextureFormat.RGB24, false);
+                tex.ReadPixels(new Rect(0, 0, 1280, 720), 0, 0);
+                tex.Apply();
+                File.WriteAllBytes(Path.Combine(outDir, fileName), tex.EncodeToPNG());
+                Object.DestroyImmediate(tex);
+            }
+
+            Snap("Verify_Mages_Filter_Legs.png", new Vector3(0f, 1.15f, -4.6f), new Vector3(0f, 0.95f, 0f));
+            Snap("Verify_Blue_Legs_Closeup.png", new Vector3(1.35f, 0.48f, -1.65f), new Vector3(1.35f, 0.35f, 0f));
+
+            redFront.SetActive(false); redBack.SetActive(false); blueFront.SetActive(false);
+            var shockPref = Resources.Load<GameObject>("VFX/Spells/VFX_Shock_133_ThermalBurst");
+            var meleePref = Resources.Load<GameObject>("VFX/Spells/VFX_Melee_HitSurface");
+            var sInst = Object.Instantiate(shockPref, stage.transform.position + new Vector3(-1.4f, 0.9f, 0f), Quaternion.identity, stage.transform);
+            var mInst = Object.Instantiate(meleePref, stage.transform.position + new Vector3(1.8f, 0.9f, 0f), Quaternion.identity, stage.transform);
+            foreach (var ps in sInst.GetComponentsInChildren<ParticleSystem>(true)) ps.Simulate(0.16f, true, true);
+            foreach (var ps in mInst.GetComponentsInChildren<ParticleSystem>(true)) ps.Simulate(0.12f, true, true);
+
+            Snap("Verify_VFX_133_Melee.png", new Vector3(0.2f, 2.2f, -5.8f), new Vector3(0.2f, 0.9f, 0f));
+
+            RenderTexture.active = null;
+            cam.targetTexture = null;
+            rt.Release();
+            Object.DestroyImmediate(rt);
+            Object.DestroyImmediate(stage);
+            Debug.Log("[MageArena] Captured 3 playtest-fix verification screenshots!");
+        }
+
         [MenuItem("MageArena/Run Full Overhaul Pipeline (Materials + Animator + VFX + Prefab Sync)")]
         public static void RunFullOverhaulPipeline()
         {

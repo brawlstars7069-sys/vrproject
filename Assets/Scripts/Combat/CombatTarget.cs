@@ -33,6 +33,8 @@ namespace MageArena.Combat
         public Vector3 PopupAnchor => transform.position + popupOffset;
 
         public event Action<DamagePopupInfo, Vector3> OnDamagePopup;
+        public event Action<Vector3, float, float> OnTornadoTrapped;
+        public event Action<float, float> OnScreenShakeRequested;
 
         public void RecordDeathImpulse(Vector3 impulse, Vector3 torque)
         {
@@ -168,6 +170,26 @@ namespace MageArena.Combat
             {
                 _movement.ApplyVerticalLaunch(upwardSpeed);
             }
+        }
+
+        public void ApplyTornadoTrap(Vector3 tornadoCenter, float liftHeight = 4.8f, float holdDuration = 2.0f)
+        {
+            if (Model != null && Model.IsInvulnerable) return;
+            Model?.ApplyStun(0.45f + holdDuration);
+            if (_movement != null && _movement.enabled)
+            {
+                _movement.StartEnemyTornadoTrap(tornadoCenter, liftHeight, holdDuration);
+            }
+            OnTornadoTrapped?.Invoke(tornadoCenter, liftHeight, holdDuration);
+        }
+
+        public void ApplyScreenShake(float intensity, float duration)
+        {
+            if (_movement != null && _movement.enabled)
+            {
+                _movement.ApplyScreenShake(intensity, duration);
+            }
+            OnScreenShakeRequested?.Invoke(intensity, duration);
         }
 
         private void HandlePopup(DamagePopupInfo info)

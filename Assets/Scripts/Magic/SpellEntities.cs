@@ -125,16 +125,7 @@ namespace MageArena.Magic
             var root = new GameObject("SpellVFX_Burst");
             root.transform.position = pos;
 
-            // Core glowing flash sphere (short life)
-            var core = GameObject.CreatePrimitive(PrimitiveType.Sphere);
-            DisableAndDestroyCollider(core);
-            core.transform.SetParent(root.transform, false);
-            core.transform.localScale = Vector3.one * (radius * 0.45f);
-            var r = core.GetComponent<Renderer>();
-            if (r != null) r.sharedMaterial = GetColorMaterial(Color.Lerp(color, Color.white, 0.35f), true);
-            core.AddComponent<ExpandingBurstVfx>().Init(radius * 1.45f, Mathf.Min(0.22f, lifetime));
-
-            // Stylized particle burst
+            // Stylized particle burst (NO primitive spheres!)
             var ps = root.AddComponent<ParticleSystem>();
             ps.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
             var main = ps.main;
@@ -143,18 +134,18 @@ namespace MageArena.Magic
             main.loop = false;
             main.startLifetime = new ParticleSystem.MinMaxCurve(lifetime * 0.45f, lifetime * 1.15f);
             main.startSpeed = new ParticleSystem.MinMaxCurve(radius * 2.5f, radius * 7.5f);
-            main.startSize = new ParticleSystem.MinMaxCurve(Mathf.Max(0.12f, radius * 0.18f), Mathf.Max(0.26f, radius * 0.42f));
+            main.startSize = new ParticleSystem.MinMaxCurve(Mathf.Max(0.12f, radius * 0.18f), Mathf.Max(0.28f, radius * 0.48f));
             main.startColor = new ParticleSystem.MinMaxGradient(Color.Lerp(color, Color.white, 0.4f), color);
             main.simulationSpace = ParticleSystemSimulationSpace.World;
             main.gravityModifier = 0.15f;
 
             var emission = ps.emission;
             emission.rateOverTime = 0f;
-            emission.SetBursts(new[] { new ParticleSystem.Burst(0f, (short)Mathf.Clamp(Mathf.RoundToInt(14 + radius * 10), 12, 42)) });
+            emission.SetBursts(new[] { new ParticleSystem.Burst(0f, (short)Mathf.Clamp(Mathf.RoundToInt(16 + radius * 12), 14, 46)) });
 
             var shape = ps.shape;
             shape.shapeType = ParticleSystemShapeType.Sphere;
-            shape.radius = Mathf.Max(0.08f, radius * 0.2f);
+            shape.radius = Mathf.Max(0.06f, radius * 0.18f);
 
             var sizeOverLife = ps.sizeOverLifetime;
             sizeOverLife.enabled = true;
@@ -165,7 +156,7 @@ namespace MageArena.Magic
             var grad = new Gradient();
             grad.SetKeys(
                 new[] { new GradientColorKey(Color.white, 0f), new GradientColorKey(color, 0.35f), new GradientColorKey(color * 0.6f, 1f) },
-                new[] { new GradientAlphaKey(1f, 0f), new GradientAlphaKey(0.85f, 0.4f), new GradientAlphaKey(0f, 1f) });
+                new[] { new GradientAlphaKey(0.95f, 0f), new GradientAlphaKey(0.8f, 0.4f), new GradientAlphaKey(0f, 1f) });
             colorOverLife.color = grad;
 
             var psr = root.GetComponent<ParticleSystemRenderer>();
@@ -323,34 +314,43 @@ namespace MageArena.Magic
         public static void SpawnRing(Vector3 center, float radius, Color color, float lifetime = 0.4f, ElementMatrixConfig cfg = null)
         {
             var go = new GameObject("SpellVFX_Ring");
-            go.transform.position = center + Vector3.up * 0.12f;
+            go.transform.position = center + Vector3.up * 0.14f;
 
-            var disc = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
-            DisableAndDestroyCollider(disc);
-            disc.transform.SetParent(go.transform, false);
-            disc.transform.localScale = new Vector3(radius * 2f, 0.05f, radius * 2f);
-            var r = disc.GetComponent<Renderer>();
-            if (r != null) r.sharedMaterial = GetColorMaterial(color, true);
-
+            // Pure particle ring burst (NO primitive cylinder disc!)
             var ps = go.AddComponent<ParticleSystem>();
+            ps.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
             var main = ps.main;
+            main.playOnAwake = false;
             main.loop = false;
-            main.startLifetime = new ParticleSystem.MinMaxCurve(lifetime * 0.5f, lifetime * 1.1f);
-            main.startSpeed = new ParticleSystem.MinMaxCurve(2.0f, 5.5f);
-            main.startSize = new ParticleSystem.MinMaxCurve(0.25f, 0.55f);
-            main.startColor = new ParticleSystem.MinMaxGradient(Color.white, color);
+            main.duration = lifetime;
+            main.startLifetime = new ParticleSystem.MinMaxCurve(lifetime * 0.55f, lifetime * 1.15f);
+            main.startSpeed = new ParticleSystem.MinMaxCurve(1.8f, 4.8f);
+            main.startSize = new ParticleSystem.MinMaxCurve(0.24f, 0.58f);
+            main.startColor = new ParticleSystem.MinMaxGradient(Color.Lerp(color, Color.white, 0.4f), color);
             main.simulationSpace = ParticleSystemSimulationSpace.World;
             var emission = ps.emission;
             emission.rateOverTime = 0f;
-            emission.SetBursts(new[] { new ParticleSystem.Burst(0f, 28) });
+            emission.SetBursts(new[] { new ParticleSystem.Burst(0f, (short)Mathf.Clamp(Mathf.RoundToInt(22 + radius * 8), 24, 56)) });
             var shape = ps.shape;
             shape.shapeType = ParticleSystemShapeType.Circle;
-            shape.radius = radius * 0.9f;
+            shape.radius = Mathf.Max(0.2f, radius * 0.85f);
+            shape.radiusThickness = 0.15f;
             shape.rotation = new Vector3(-90f, 0f, 0f);
+            var sol = ps.sizeOverLifetime;
+            sol.enabled = true;
+            sol.size = new ParticleSystem.MinMaxCurve(1f, AnimationCurve.EaseInOut(0f, 1f, 1f, 0f));
             var psr = go.GetComponent<ParticleSystemRenderer>();
             if (psr != null) psr.sharedMaterial = GetParticleMaterial(cfg);
+            ps.Play();
 
-            UnityEngine.Object.Destroy(go, lifetime + 0.5f);
+            var light = go.AddComponent<Light>();
+            light.type = LightType.Point;
+            light.color = color;
+            light.intensity = Mathf.Clamp(3.5f + radius * 1.2f, 3.5f, 8.5f);
+            light.range = Mathf.Clamp(radius * 3.5f, 4f, 12f);
+            go.AddComponent<LightFadeOut>().Init(Mathf.Min(0.32f, lifetime));
+
+            UnityEngine.Object.Destroy(go, lifetime + 0.55f);
         }
     }
 
@@ -877,6 +877,7 @@ namespace MageArena.Magic
         private float _tickAccum;
         private float _ownerGraceTimer = 0.25f;
         private float _ownerDamageMultiplier = 0.5f;
+        private readonly HashSet<CombatTarget> _trappedTargets = new HashSet<CombatTarget>();
 
         public static SpellFireTornado Spawn(
             Vector3 origin,
@@ -971,10 +972,14 @@ namespace MageArena.Magic
                 toCenter.y = 0f;
                 target.ApplyPull(toCenter.normalized * _pullForce);
 
+                if (_trappedTargets.Add(target))
+                {
+                    target.ApplyTornadoTrap(transform.position, liftHeight: 4.8f, holdDuration: 2.0f);
+                }
+
                 if (doTick)
                 {
                     target.ApplyStun(0.4f);
-                    target.ApplyUpwardLaunch(_upwardLaunch);
                     Vector3 outDir = -toCenter;
                     if (outDir.sqrMagnitude < 0.01f) outDir = UnityEngine.Random.onUnitSphere;
                     outDir.y = 0f;

@@ -131,14 +131,16 @@ namespace MageArena.EditorTools
             BuildTsunamiPrefab("VFX_Hazard_111_Tsunami", waterDeep, waterCore, foamWhite);
             BuildWaterPlatformPrefab("VFX_Rmb_111_WaterPlatform", waterCore, foamWhite);
             var h111  = BuildImpact("VFX_Hit_111_TsunamiCrash", waterCore, foamWhite, 1.50f, ringCount: 2, sparkCount: 38, smokeColor: new Color(0.75f, 0.94f, 1f, 0.52f), useFlame: false, useHeal: false);
-            AssignSpell("111", null, h111, null);
+            var rmb111 = BuildSelfAura("VFX_Rmb_111_WaterPlatformCast", waterCore, foamWhite, 1.45f, isUpwardLaunch: false, isHeal: false, isCleanse: true);
+            AssignSpell("111", null, h111, rmb111);
 
             // =========================================================================
             // 112 — ELECTRIC WHIRLPOOL
             // =========================================================================
             BuildWhirlpoolPrefab("VFX_Hazard_112_Whirlpool", waterDeep, waterCore, stormViolet);
             var h112  = BuildImpact("VFX_Hit_112_VortexShock", stormCore, waterCore, 1.25f, ringCount: 2, sparkCount: 34, smokeColor: Color.clear, useFlame: false, useHeal: false);
-            AssignSpell("112", null, h112, null);
+            var rmb112 = BuildSelfAura("VFX_Rmb_112_WhirlpoolCast", stormCore, waterCore, 1.45f, isUpwardLaunch: false, isHeal: false, isCleanse: false);
+            AssignSpell("112", null, h112, rmb112);
 
             // =========================================================================
             // 113 — BOILING WATER JET + GEYSER LAUNCH
@@ -163,12 +165,13 @@ namespace MageArena.EditorTools
             AssignSpell("123", p123, h123, rmb123);
 
             // =========================================================================
-            // 133 — LAVA GRENADE & LAVA POOL
+            // 133 — THERMAL SHOCK (Reworked Water + Flame x2)
             // =========================================================================
             BuildLavaPoolPrefab("VFX_Hazard_133_LavaPool", magmaCore, flameDeep, lavaCrust, ashSmoke);
-            var p133  = BuildProjectile("VFX_Proj_133_LavaGrenade", magmaCore, flameDeep, ashSmoke, 0.32f, useFlame: true, useSpark: true, useSmoke: true, useHeal: false, lightIntensity: 3.2f);
-            var h133  = BuildImpact("VFX_Hit_133_LavaSplash", magmaCore, flameHot, 1.35f, ringCount: 1, sparkCount: 34, smokeColor: ashSmoke, useFlame: true, useHeal: false);
-            AssignSpell("133", p133, h133, null);
+            var shock133 = BuildThermalShockBurstPrefab("VFX_Shock_133_ThermalBurst", steamWhite, flameHot, flameCore);
+            BuildSpeedTrailPrefab("VFX_Buff_133_SpeedTrail", foamWhite, flameHot);
+            AssignSpell("133", null, shock133, shock133);
+            ConfigureThermalShock133Asset(shock133);
 
             // =========================================================================
             // 222 — SKY WRATH AOE & SKY CLEANSE
@@ -199,6 +202,10 @@ namespace MageArena.EditorTools
             var rmb333= BuildSelfAura("VFX_Rmb_333_PurgeCleanse", flameHot, flameCore, 1.60f, isUpwardLaunch: false, isHeal: false, isCleanse: true);
             AssignSpell("333", null, h333, rmb333);
 
+            // Melee surface & flesh impact VFX (zero primitive white spheres!)
+            BuildMeleeSurfaceHitPrefab("VFX_Melee_HitSurface");
+            BuildMeleeFleshHitPrefab("VFX_Melee_HitFlesh");
+
             // Also update ElementMatrixConfig softParticleMaterial to our crisp _matGlowAdd
             var matrix = AssetDatabase.LoadAssetAtPath<ElementMatrixConfig>("Assets/Configs/Magic/ElementMatrixConfig.asset");
             if (matrix != null && _matGlowAdd != null)
@@ -209,7 +216,45 @@ namespace MageArena.EditorTools
 
             AssetDatabase.SaveAssets();
             AssetDatabase.Refresh();
-            Debug.Log("Custom Multi-Layer Spell VFX Suite built and wired for ALL 19 spells!");
+            Debug.Log("Custom Multi-Layer Spell VFX Suite built and wired for ALL 19 spells + Thermal Shock 133 + Melee VFX!");
+        }
+
+        [MenuItem("MageArena/Update Thermal Shock 133, RMB & Melee VFX")]
+        public static void UpdateThermalShockAndMeleeVfx()
+        {
+            Directory.CreateDirectory(TexRoot);
+            Directory.CreateDirectory(MatRoot);
+            Directory.CreateDirectory(PrefabRoot);
+            GenerateTexturesAndMaterials();
+
+            Color waterCore   = new Color(0.24f, 0.85f, 1.00f);
+            Color foamWhite   = new Color(0.84f, 0.96f, 1.00f);
+            Color stormCore   = new Color(0.66f, 0.86f, 1.00f);
+            Color flameHot    = new Color(1.00f, 0.88f, 0.32f);
+            Color flameCore   = new Color(1.00f, 0.42f, 0.06f);
+            Color steamWhite  = new Color(0.86f, 0.90f, 0.94f, 0.62f);
+
+            // Ensure 111 & 112 also have dedicated RMB cast VFX
+            var rmb111 = BuildSelfAura("VFX_Rmb_111_WaterPlatformCast", waterCore, foamWhite, 1.45f, isUpwardLaunch: false, isHeal: false, isCleanse: true);
+            var spell111 = AssetDatabase.LoadAssetAtPath<SpellDefinition>($"{SpellsRoot}/Spell_111.asset");
+            if (spell111 != null) { spell111.rmbCastVfxPrefab = rmb111; EditorUtility.SetDirty(spell111); }
+
+            var rmb112 = BuildSelfAura("VFX_Rmb_112_WhirlpoolCast", stormCore, waterCore, 1.45f, isUpwardLaunch: false, isHeal: false, isCleanse: false);
+            var spell112 = AssetDatabase.LoadAssetAtPath<SpellDefinition>($"{SpellsRoot}/Spell_112.asset");
+            if (spell112 != null) { spell112.rmbCastVfxPrefab = rmb112; EditorUtility.SetDirty(spell112); }
+
+            // Reworked 133 Thermal Shock VFX + Asset config
+            var shock133 = BuildThermalShockBurstPrefab("VFX_Shock_133_ThermalBurst", steamWhite, flameHot, flameCore);
+            BuildSpeedTrailPrefab("VFX_Buff_133_SpeedTrail", foamWhite, flameHot);
+            ConfigureThermalShock133Asset(shock133);
+
+            // Melee punch surface & flesh impact VFX
+            BuildMeleeSurfaceHitPrefab("VFX_Melee_HitSurface");
+            BuildMeleeFleshHitPrefab("VFX_Melee_HitFlesh");
+
+            AssetDatabase.SaveAssets();
+            AssetDatabase.Refresh();
+            Debug.Log("[MageArena] Updated Thermal Shock 133, 111/112 RMB VFX, and Melee Impact VFX!");
         }
 
         // -------------------------------------------------------------------------
@@ -796,8 +841,230 @@ namespace MageArena.EditorTools
             return SaveAsPrefab(root, name);
         }
 
-        // -------------------------------------------------------------------------
-        // PARTICLE SYSTEM HELPERS
+        private static GameObject BuildThermalShockBurstPrefab(string name, Color steamWhite, Color flameHot, Color flameCore)
+        {
+            var root = new GameObject(name);
+
+            // Layer 1: Wide horizontal superheated pressure shockwave ring expanding to 3m radius (6m diameter)
+            var ringPs = AddPs(root, "ThermalShockRing", _matRingAdd, loop: false);
+            var rm = ringPs.main;
+            rm.duration = 0.55f;
+            rm.startLifetime = new ParticleSystem.MinMaxCurve(0.28f, 0.42f);
+            rm.startSpeed = 0f;
+            rm.startSize = new ParticleSystem.MinMaxCurve(5.6f, 6.4f);
+            rm.startColor = new ParticleSystem.MinMaxGradient(new Color(1f, 0.90f, 0.65f, 0.95f), flameCore);
+            ringPs.GetComponent<ParticleSystemRenderer>().renderMode = ParticleSystemRenderMode.HorizontalBillboard;
+            var re = ringPs.emission; re.rateOverTime = 0f;
+            re.SetBursts(new[] { new ParticleSystem.Burst(0f, 2), new ParticleSystem.Burst(0.06f, 1) });
+            AddSizeGrowFade(ringPs, 0.12f, 1.05f);
+            AddColorFade(ringPs, Color.white, flameCore);
+
+            // Layer 2: Dense radial superheated boiling steam cloud blasting outward to 3.0m
+            var steamPs = AddPs(root, "SuperheatedSteam", _matSmokeAlpha, loop: false);
+            var sm = steamPs.main;
+            sm.duration = 0.85f;
+            sm.startLifetime = new ParticleSystem.MinMaxCurve(0.45f, 0.85f);
+            sm.startSpeed = new ParticleSystem.MinMaxCurve(4.2f, 7.2f);
+            sm.startSize = new ParticleSystem.MinMaxCurve(0.85f, 1.65f);
+            sm.startRotation = new ParticleSystem.MinMaxCurve(0f, Mathf.PI * 2f);
+            sm.startColor = new ParticleSystem.MinMaxGradient(steamWhite, new Color(1.0f, 0.82f, 0.66f, 0.52f));
+            sm.gravityModifier = -0.35f;
+            var se = steamPs.emission; se.rateOverTime = 0f;
+            se.SetBursts(new[] { new ParticleSystem.Burst(0f, 34) });
+            var ss = steamPs.shape; ss.shapeType = ParticleSystemShapeType.Circle; ss.radius = 0.45f; ss.rotation = new Vector3(-90f, 0f, 0f);
+            var sLim = steamPs.limitVelocityOverLifetime; sLim.enabled = true; sLim.dampen = 0.24f; sLim.limit = 0.8f;
+            AddSizeGrowFade(steamPs, 0.55f, 1.75f);
+            AddAlphaFade(steamPs, 0.66f);
+
+            // Layer 3: Blazing inner thermal vapor flash
+            var flashPs = AddPs(root, "ThermalCoreFlash", _matFlameAdd, loop: false);
+            var fm = flashPs.main;
+            fm.duration = 0.45f;
+            fm.startLifetime = new ParticleSystem.MinMaxCurve(0.18f, 0.36f);
+            fm.startSpeed = new ParticleSystem.MinMaxCurve(3.0f, 6.5f);
+            fm.startSize = new ParticleSystem.MinMaxCurve(0.65f, 1.35f);
+            fm.startRotation = new ParticleSystem.MinMaxCurve(0f, Mathf.PI * 2f);
+            fm.startColor = new ParticleSystem.MinMaxGradient(flameHot, flameCore);
+            var fe = flashPs.emission; fe.rateOverTime = 0f;
+            fe.SetBursts(new[] { new ParticleSystem.Burst(0f, 22) });
+            var fs = flashPs.shape; fs.shapeType = ParticleSystemShapeType.Sphere; fs.radius = 0.4f;
+            AddSizeFade(flashPs, 1.1f, 0f);
+            AddColorFade(flashPs, Color.white, flameCore);
+
+            // Layer 4: Razor-sharp superheated steam & ember streaks
+            var spPs = AddPs(root, "BoilingSparks", _matSparkAdd, loop: false, stretched: true);
+            var spm = spPs.main;
+            spm.duration = 0.5f;
+            spm.startLifetime = new ParticleSystem.MinMaxCurve(0.22f, 0.44f);
+            spm.startSpeed = new ParticleSystem.MinMaxCurve(6.5f, 12.5f);
+            spm.startSize = new ParticleSystem.MinMaxCurve(0.16f, 0.34f);
+            spm.startColor = new ParticleSystem.MinMaxGradient(Color.white, flameHot);
+            var spe = spPs.emission; spe.rateOverTime = 0f;
+            spe.SetBursts(new[] { new ParticleSystem.Burst(0f, 38) });
+            var sps = spPs.shape; sps.shapeType = ParticleSystemShapeType.Sphere; sps.radius = 0.35f;
+            AddSizeFade(spPs, 1.0f, 0f);
+
+            var light = root.AddComponent<Light>();
+            light.type = LightType.Point;
+            light.color = new Color(1.0f, 0.72f, 0.35f);
+            light.intensity = 6.5f;
+            light.range = 8.5f;
+            var fade = root.AddComponent<LightFadeOut>();
+            fade.Init(0.36f);
+
+            return SaveAsPrefab(root, name);
+        }
+
+        private static GameObject BuildSpeedTrailPrefab(string name, Color aquaWhite, Color flameGold)
+        {
+            var root = new GameObject(name);
+
+            // Layer 1: Crisp stretched wind/speedlines trailing in world space
+            var streakPs = AddPs(root, "SpeedLines", _matSparkAdd, loop: true, stretched: true);
+            var sm = streakPs.main;
+            sm.startLifetime = new ParticleSystem.MinMaxCurve(0.20f, 0.36f);
+            sm.startSpeed = new ParticleSystem.MinMaxCurve(0.8f, 2.2f);
+            sm.startSize = new ParticleSystem.MinMaxCurve(0.14f, 0.28f);
+            sm.startColor = new ParticleSystem.MinMaxGradient(aquaWhite, flameGold);
+            sm.simulationSpace = ParticleSystemSimulationSpace.World;
+            var se = streakPs.emission; se.rateOverTime = 42f;
+            var ss = streakPs.shape; ss.shapeType = ParticleSystemShapeType.Sphere; ss.radius = 0.55f;
+            AddSizeFade(streakPs, 1.0f, 0f);
+            AddColorFade(streakPs, aquaWhite, flameGold);
+
+            // Layer 2: Soft glowing slipstream vapor wisps
+            var wispPs = AddPs(root, "SlipstreamMist", _matSmokeAlpha, loop: true);
+            var wm = wispPs.main;
+            wm.startLifetime = new ParticleSystem.MinMaxCurve(0.28f, 0.52f);
+            wm.startSpeed = new ParticleSystem.MinMaxCurve(0.2f, 0.9f);
+            wm.startSize = new ParticleSystem.MinMaxCurve(0.42f, 0.78f);
+            wm.startRotation = new ParticleSystem.MinMaxCurve(0f, Mathf.PI * 2f);
+            wm.startColor = new Color(0.88f, 0.95f, 1.0f, 0.35f);
+            wm.simulationSpace = ParticleSystemSimulationSpace.World;
+            var we = wispPs.emission; we.rateOverTime = 24f;
+            var ws = wispPs.shape; ws.shapeType = ParticleSystemShapeType.Sphere; ws.radius = 0.45f;
+            AddSizeGrowFade(wispPs, 0.6f, 1.3f);
+            AddAlphaFade(wispPs, 0.38f);
+
+            return SaveAsPrefab(root, name);
+        }
+
+        private static GameObject BuildMeleeSurfaceHitPrefab(string name)
+        {
+            var root = new GameObject(name);
+
+            // Layer 1: Realistic stone/wood impact dust puff
+            var dustPs = AddPs(root, "ImpactDust", _matSmokeAlpha, loop: false);
+            var dm = dustPs.main;
+            dm.duration = 0.55f;
+            dm.startLifetime = new ParticleSystem.MinMaxCurve(0.28f, 0.56f);
+            dm.startSpeed = new ParticleSystem.MinMaxCurve(0.9f, 2.8f);
+            dm.startSize = new ParticleSystem.MinMaxCurve(0.22f, 0.52f);
+            dm.startRotation = new ParticleSystem.MinMaxCurve(0f, Mathf.PI * 2f);
+            dm.startColor = new ParticleSystem.MinMaxGradient(new Color(0.76f, 0.72f, 0.66f, 0.68f), new Color(0.52f, 0.49f, 0.45f, 0.55f));
+            dm.gravityModifier = 0.18f;
+            var de = dustPs.emission; de.rateOverTime = 0f;
+            de.SetBursts(new[] { new ParticleSystem.Burst(0f, 14) });
+            var ds = dustPs.shape; ds.shapeType = ParticleSystemShapeType.Hemisphere; ds.radius = 0.08f;
+            AddSizeGrowFade(dustPs, 0.45f, 1.45f);
+            AddAlphaFade(dustPs, 0.65f);
+
+            // Layer 2: Crisp kinetic spark/debris flecks flying off the surface
+            var chipPs = AddPs(root, "ImpactChips", _matSparkAdd, loop: false, stretched: true);
+            var cm = chipPs.main;
+            cm.duration = 0.35f;
+            cm.startLifetime = new ParticleSystem.MinMaxCurve(0.14f, 0.30f);
+            cm.startSpeed = new ParticleSystem.MinMaxCurve(2.6f, 6.2f);
+            cm.startSize = new ParticleSystem.MinMaxCurve(0.06f, 0.13f);
+            cm.startColor = new ParticleSystem.MinMaxGradient(new Color(1.0f, 0.90f, 0.70f), new Color(0.92f, 0.72f, 0.45f));
+            cm.gravityModifier = 0.85f;
+            var ce = chipPs.emission; ce.rateOverTime = 0f;
+            ce.SetBursts(new[] { new ParticleSystem.Burst(0f, 16) });
+            var cs = chipPs.shape; cs.shapeType = ParticleSystemShapeType.Hemisphere; cs.radius = 0.05f;
+            AddSizeFade(chipPs, 1.0f, 0f);
+
+            // Layer 3: Subtle kinetic shock ring (small, crisp — NOT a white ball!)
+            var ringPs = AddPs(root, "ImpactRing", _matRingAdd, loop: false);
+            var rm = ringPs.main;
+            rm.duration = 0.25f;
+            rm.startLifetime = 0.18f;
+            rm.startSpeed = 0f;
+            rm.startSize = 0.48f;
+            rm.startColor = new Color(0.95f, 0.88f, 0.76f, 0.65f);
+            var re = ringPs.emission; re.rateOverTime = 0f;
+            re.SetBursts(new[] { new ParticleSystem.Burst(0f, 1) });
+            AddSizeGrowFade(ringPs, 0.2f, 1.1f);
+            AddAlphaFade(ringPs, 0.6f);
+
+            return SaveAsPrefab(root, name);
+        }
+
+        private static GameObject BuildMeleeFleshHitPrefab(string name)
+        {
+            var root = new GameObject(name);
+
+            // Layer 1: Crisp impact flash ring
+            var ringPs = AddPs(root, "HitRing", _matRingAdd, loop: false);
+            var rm = ringPs.main;
+            rm.duration = 0.25f;
+            rm.startLifetime = 0.20f;
+            rm.startSpeed = 0f;
+            rm.startSize = 0.68f;
+            rm.startColor = new Color(1.0f, 0.80f, 0.38f, 0.90f);
+            var re = ringPs.emission; re.rateOverTime = 0f;
+            re.SetBursts(new[] { new ParticleSystem.Burst(0f, 1) });
+            AddSizeGrowFade(ringPs, 0.25f, 1.15f);
+            AddColorFade(ringPs, Color.white, new Color(1f, 0.42f, 0.16f));
+
+            // Layer 2: Punchy golden-crimson sparks
+            var spPs = AddPs(root, "HitSparks", _matSparkAdd, loop: false, stretched: true);
+            var sm = spPs.main;
+            sm.duration = 0.32f;
+            sm.startLifetime = new ParticleSystem.MinMaxCurve(0.14f, 0.28f);
+            sm.startSpeed = new ParticleSystem.MinMaxCurve(3.4f, 7.8f);
+            sm.startSize = new ParticleSystem.MinMaxCurve(0.09f, 0.18f);
+            sm.startColor = new ParticleSystem.MinMaxGradient(new Color(1f, 0.94f, 0.68f), new Color(1f, 0.34f, 0.18f));
+            sm.gravityModifier = 0.45f;
+            var se = spPs.emission; se.rateOverTime = 0f;
+            se.SetBursts(new[] { new ParticleSystem.Burst(0f, 22) });
+            var ss = spPs.shape; ss.shapeType = ParticleSystemShapeType.Sphere; ss.radius = 0.08f;
+            AddSizeFade(spPs, 1.0f, 0f);
+
+            return SaveAsPrefab(root, name);
+        }
+
+        private static void ConfigureThermalShock133Asset(GameObject shockPrefab)
+        {
+            var spell = AssetDatabase.LoadAssetAtPath<SpellDefinition>($"{SpellsRoot}/Spell_133.asset");
+            if (spell == null) return;
+
+            spell.displayName = "Термический шок";
+            spell.lmbDescription = "Мгновенный выброс перегретого пара вокруг игрока (R=3 м): 35 урона (+10 за каждый негативный эффект), снимает все эффекты с задетых целей.";
+            spell.rmbDescription = "Выброс пара (R=3 м, 35 + 10 за эффект врага), 15 урона себе, снимает все эффекты с себя и даёт +20% скорости на 3 сек.";
+            spell.primaryColor = new Color(1.0f, 0.56f, 0.20f, 1f);
+            spell.secondaryColor = new Color(0.86f, 0.92f, 0.98f, 1f);
+
+            spell.lmbBaseDamage = 35f;
+            spell.lmbRadius = 3.0f;
+            spell.rmbSelfDamage = 15f;
+            spell.rmbRadius = 3.0f;
+            spell.rmbDuration = 3.0f;
+            spell.rmbCleanseAllDebuffs = true;
+
+            spell.lmbCastVfxPrefab = null;
+            spell.lmbProjectileVfxPrefab = null;
+            spell.lmbHitVfxPrefab = shockPrefab;
+            spell.rmbCastVfxPrefab = shockPrefab;
+
+            var hissClip = AssetDatabase.LoadAssetAtPath<AudioClip>("Assets/Resources/Audio/SFX/sfx_133_thermal_hiss.wav");
+            spell.lmbCastSfx = null;
+            spell.lmbHitSfx = hissClip;
+            spell.lmbLoopSfx = null;
+            spell.rmbCastSfx = hissClip;
+            spell.sfxVolume = 0.78f;
+
+            EditorUtility.SetDirty(spell);
+        }
         // -------------------------------------------------------------------------
         private static ParticleSystem AddPs(GameObject parent, string childName, Material mat, bool loop, bool stretched = false)
         {

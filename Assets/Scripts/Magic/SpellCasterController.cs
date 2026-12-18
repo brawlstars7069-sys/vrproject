@@ -21,8 +21,13 @@ namespace MageArena.Magic
         private CombatMode _currentMode = CombatMode.Melee;
         private float _meleeCooldownTimer;
 
-        // Channeled 13 (Steam) state
+        // Channeled 13 (Steam) state (local + networked remote)
         private bool _isChannelingSteam;
+        private bool _isRemoteSteamActive;
+        private bool _remoteSteamSimulatesDamage;
+        private Vector3 _remoteSteamOrigin;
+        private Vector3 _remoteSteamDir;
+        private float _steamNetSyncAccum;
         private SpellDefinition _activeSteamSpell;
         private float _steamTickAccum;
         private GameObject _steamVisualCone;
@@ -40,6 +45,7 @@ namespace MageArena.Magic
         public event Action<SpellDefinition, bool> OnSpellCast;
         public event Action<string, bool, Vector3, Vector3> OnNetworkSpellCast;
         public event Action<Vector3, Vector3> OnNetworkMeleeAttack;
+        public event Action<bool, Vector3, Vector3> OnNetworkSteamChannelChanged;
         public event Action OnMeleeAttack;
         public event Action OnComboCleared;
         public event Action OnOutOfCharges;
@@ -94,6 +100,12 @@ namespace MageArena.Magic
             if (_meleeCooldownTimer > 0f)
             {
                 _meleeCooldownTimer -= Time.deltaTime;
+            }
+
+            // Drive remote networked Steam 13 VFX/SFX (and Server-authoritative damage ticks for non-host casters!)
+            if (_isRemoteSteamActive)
+            {
+                UpdateRemoteSteamChannel(Time.deltaTime);
             }
 
             if (!AcceptLocalInput) return;
@@ -176,6 +188,10 @@ namespace MageArena.Magic
                     else if (spell.lmbIsChanneled && spell.lmbBehavior == SpellLmbBehavior.SteamStream)
                     {
                         StartSteamChannel(spell);
+                        Vector3 stOrig = GetMuzzleOrigin();
+                        Vector3 stDir = GetAimDirectionFromMuzzle(stOrig, spell.lmbRange);
+                        OnNetworkSteamChannelChanged?.Invoke(true, stOrig, stDir);
+                        _steamNetSyncAccum = 0f;
                         OnSpellCast?.Invoke(spell, false);
                         MageArena.World.RavenFlockManager.Instance?.AlertArea(transform.position, 16f);
                     }
@@ -253,7 +269,7 @@ namespace MageArena.Magic
                     target.RecordDeathImpulse(dir.normalized * 13.5f + Vector3.up * 6.5f, UnityEngine.Random.onUnitSphere * 11f);
                     Color color = cfg != null ? cfg.meleeColor : Color.white;
                     target.Model.DealDamage(dmg, false, cfg, color, "MELEE");
-                    SpellVfxHelper.SpawnBurst(hit.point, color, 0.45f, 0.2f, cfg);
+                    SpawnMeleeHitVfx(hit.point, hit.normal, isTarget: true, color, cfg);
                     if (cfg != null && cfg.meleeHitSfx != null)
                     {
                         SpellAudioPlayer.PlayAt(cfg.meleeHitSfx, hit.point, cfg.meleeSfxVolume);
@@ -261,10 +277,24 @@ namespace MageArena.Magic
                 }
                 else
                 {
-                    SpellVfxHelper.SpawnBurst(hit.point, Color.gray, 0.25f, 0.16f, cfg);
+                    SpawnMeleeHitVfx(hit.point, hit.normal, isTarget: false, Color.gray, cfg);
                 }
                 MageArena.Visuals.MageRagdollCorpse.ApplyDirectionalImpulseToCorpses(hit.point, 1.6f, dir.normalized * 14f + Vector3.up * 6.5f, 12f);
             }
+        }
+
+        private static void SpawnMeleeHitVfx(Vector3 pos, Vector3 normal, bool isTarget, Color fallbackColor, ElementMatrixConfig cfg)
+        {
+            string resPath = isTarget ? "VFX/Spells/VFX_Melee_HitFlesh" : "VFX/Spells/VFX_Melee_HitSurface";
+            var prefab = Resources.Load<GameObject>(resPath);
+            if (prefab != null)
+            {
+                Quaternion rot = normal.sqrMagnitude > 0.01f ? Quaternion.LookRotation(normal) : Quaternion.identity;
+                var inst = UnityEngine.Object.Instantiate(prefab, pos + normal * 0.03f, rot);
+                UnityEngine.Object.Destroy(inst, 1.2f);
+                return;
+            }
+            SpellVfxHelper.SpawnBurst(pos, fallbackColor, isTarget ? 0.35f : 0.22f, 0.18f, cfg);
         }
 
         public void ExecuteRemoteSpell(string canonicalCode, bool isSelfCast, Vector3 origin, Vector3 dir)
@@ -294,7 +324,10 @@ namespace MageArena.Magic
             {
                 SpellVfxHelper.SpawnPrefabOrBurst(spell.lmbCastVfxPrefab, origin, spell.primaryColor, 0.35f, 0.22f, cfg);
             }
-            if (spell.lmbCastSfx != null) SpellAudioPlayer.PlayAt(spell.lmbCastSfx, origin, spell.sfxVolume);
+            if (spell.lmbCastSfx != null && spell.comboCode != "133")
+            {
+                SpellAudioPlayer.PlayAt(spell.lmbCastSfx, origin, spell.sfxVolume);
+            }
             if (visualSync != null) visualSync.TriggerCast(spell, false);
 
             switch (spell.lmbBehavior)
@@ -425,23 +458,8 @@ namespace MageArena.Magic
                     }, spell.lmbProjectileVfxPrefab, spell.lmbHitVfxPrefab, spell.rmbCastSfx != null ? spell.rmbCastSfx : spell.lmbHitSfx, spell.sfxVolume, cfg);
                     break;
 
-                case SpellLmbBehavior.LavaGrenade: // 133
-                    Vector3 throwVel = dir * spell.lmbProjectileSpeed + Vector3.up * 4.5f;
-                    SpellProjectile.Spawn(origin, throwVel, 0.35f, 0.25f, -18f, 4f, spell.primaryColor, selfTarget, (pos, target) =>
-                    {
-                        SpellAreaHazard.SpawnLavaPool(
-                            SnapToGround(pos),
-                            spell.lmbHazardRadius,
-                            spell.lmbHazardDuration,
-                            spell.lmbHazardDps,
-                            spell.lmbSlowPercent,
-                            cfg.selfHazardDamageMultiplier,
-                            selfTarget,
-                            cfg,
-                            0f,
-                            spell.lmbLoopSfx,
-                            spell.sfxVolume);
-                    }, spell.lmbProjectileVfxPrefab, spell.lmbHitVfxPrefab, spell.lmbHitSfx, spell.sfxVolume, cfg);
+                case SpellLmbBehavior.LavaGrenade: // 133 — Reworked: «ТЕРМИЧЕСКИЙ ШОК» (instant 3m AoE around player!)
+                    CastThermalShock133(spell, isRmb: false);
                     break;
 
                 case SpellLmbBehavior.SkyWrathAoE: // 222
@@ -547,9 +565,13 @@ namespace MageArena.Magic
             var cfg = spellDatabase.matrixConfig;
             Transform aim = GetAimTransform();
 
-            if (spell.rmbCastSfx != null) SpellAudioPlayer.PlayAt(spell.rmbCastSfx, transform.position + Vector3.up, spell.sfxVolume);
+            bool isThermalShock = spell.rmbBehavior == SpellRmbBehavior.SelfLavaPoolUnderFeet;
+            if (!isThermalShock && spell.rmbCastSfx != null)
+            {
+                SpellAudioPlayer.PlayAt(spell.rmbCastSfx, transform.position + Vector3.up, spell.sfxVolume);
+            }
             if (visualSync != null) visualSync.TriggerCast(spell, true);
-            if (spell.rmbCastVfxPrefab != null)
+            if (!isThermalShock && spell.rmbCastVfxPrefab != null)
             {
                 SpellVfxHelper.SpawnPrefabOrBurst(spell.rmbCastVfxPrefab, transform.position + Vector3.up * 0.45f, spell.primaryColor, 1.0f, 0.65f, cfg);
             }
@@ -606,7 +628,7 @@ namespace MageArena.Magic
                 case SpellRmbBehavior.SelfSteamLaunch: // 13
                     selfTarget.Model.RemoveBurning(true, cfg);
                     if (movement != null) movement.ApplyVerticalLaunch(spell.rmbLaunchVelocity);
-                    SpellVfxHelper.SpawnBurst(transform.position, spell.primaryColor, 1.4f, 0.3f);
+                    if (spell.rmbCastVfxPrefab == null) SpellVfxHelper.SpawnBurst(transform.position, spell.primaryColor, 1.4f, 0.3f, cfg);
                     break;
 
                 case SpellRmbBehavior.SelfDiagonalBurst: // 23
@@ -614,7 +636,7 @@ namespace MageArena.Magic
                     {
                         movement.ApplyDash(aim.forward, spell.rmbMobilityDistance, spell.rmbMobilityDuration);
                     }
-                    SpellVfxHelper.SpawnBurst(transform.position + Vector3.up * 0.5f, spell.primaryColor, 1.3f, 0.25f);
+                    if (spell.rmbCastVfxPrefab == null) SpellVfxHelper.SpawnBurst(transform.position + Vector3.up * 0.5f, spell.primaryColor, 1.3f, 0.25f, cfg);
                     break;
 
                 case SpellRmbBehavior.SelfWaterPlatform: // 111
@@ -649,7 +671,7 @@ namespace MageArena.Magic
                         selfTarget.Model.DealDamage(spell.rmbSelfDamage, true, cfg, spell.primaryColor, "GEYSER");
                     }
                     if (movement != null) movement.ApplyVerticalLaunch(spell.rmbLaunchVelocity);
-                    SpellVfxHelper.SpawnBurst(transform.position, spell.primaryColor, 1.6f, 0.35f);
+                    if (spell.rmbCastVfxPrefab == null) SpellVfxHelper.SpawnBurst(transform.position, spell.primaryColor, 1.6f, 0.35f, cfg);
                     break;
 
                 case SpellRmbBehavior.SelfDirectStrike: // 122
@@ -663,23 +685,15 @@ namespace MageArena.Magic
                     if (spell.rmbCastVfxPrefab == null) SpellVfxHelper.SpawnBurst(transform.position + Vector3.up, cfg.healColor, 1.2f, 0.3f, cfg);
                     break;
 
-                case SpellRmbBehavior.SelfLavaPoolUnderFeet: // 133
-                    SpellAreaHazard.SpawnLavaPool(
-                        SnapToGround(transform.position),
-                        spell.rmbHazardRadius,
-                        spell.rmbHazardDuration,
-                        spell.rmbHazardDps,
-                        spell.lmbSlowPercent,
-                        spell.rmbSelfHazardDamageMultiplier,
-                        selfTarget,
-                        cfg);
+                case SpellRmbBehavior.SelfLavaPoolUnderFeet: // 133 — Reworked: «ТЕРМИЧЕСКИЙ ШОК» (RMB on self!)
+                    CastThermalShock133(spell, isRmb: true);
                     break;
 
                 case SpellRmbBehavior.SelfSkyCleanseStunAoE: // 222
                     selfTarget.Model.DealDamage(spell.rmbSelfDamage, true, cfg, spell.primaryColor, "SKY CLEANSE");
                     selfTarget.Model.RemoveAllDebuffs();
                     SpellVfxHelper.SpawnLightningArc(transform.position + Vector3.up * 16f, transform.position, spell.primaryColor, 0.4f, 0.32f);
-                    SpellVfxHelper.SpawnRing(transform.position, spell.rmbStunRadius, spell.primaryColor, 0.4f);
+                    if (spell.rmbCastVfxPrefab == null) SpellVfxHelper.SpawnRing(transform.position, spell.rmbStunRadius, spell.primaryColor, 0.4f);
 
                     Collider[] stunCols = Physics.OverlapSphere(transform.position, spell.rmbStunRadius, ~0, QueryTriggerInteraction.Ignore);
                     var stunnedSet = new HashSet<CombatTarget>();
@@ -725,6 +739,74 @@ namespace MageArena.Magic
                     selfTarget.Model.RemoveAllDebuffs();
                     if (spell.rmbCastVfxPrefab == null) SpellVfxHelper.SpawnBurst(transform.position + Vector3.up, spell.primaryColor, 1.8f, 0.35f, cfg);
                     break;
+            }
+        }
+
+        /// <summary>
+        /// Reworked 133 «ТЕРМИЧЕСКИЙ ШОК»:
+        /// - Instant 3.0m circular AoE centered on the caster: 35 base damage + 10 per negative effect on each hit enemy,
+        ///   then cleanses ALL negative effects from hit enemies + light screen shake + superheated steam burst VFX/SFX.
+        /// - RMB additionally: 15 self-damage, cleanses ALL negative effects from owner, +20% speed buff for 3.0s,
+        ///   and attaches a speedline trail VFX + acceleration whoosh SFX!
+        /// </summary>
+        private void CastThermalShock133(SpellDefinition spell, bool isRmb)
+        {
+            var cfg = spellDatabase != null ? spellDatabase.matrixConfig : null;
+            float radius = spell.lmbRadius > 0.5f ? spell.lmbRadius : 3.0f;
+            float baseDmg = spell.lmbBaseDamage > 0f ? spell.lmbBaseDamage : 35f;
+            const float bonusPerDebuff = 10f;
+            Vector3 center = transform.position + Vector3.up * 0.9f;
+
+            // Superheated steam shockwave burst VFX around player
+            var burstPrefab = Resources.Load<GameObject>("VFX/Spells/VFX_Shock_133_ThermalBurst") ?? spell.lmbHitVfxPrefab;
+            SpellVfxHelper.SpawnPrefabOrBurst(burstPrefab, center, spell.primaryColor, radius, 0.75f, cfg);
+
+            var hissClip = Resources.Load<AudioClip>("Audio/SFX/sfx_133_thermal_hiss") ?? spell.lmbHitSfx;
+            if (hissClip != null) SpellAudioPlayer.PlayAt(hissClip, center, spell.sfxVolume);
+
+            Collider[] cols = Physics.OverlapSphere(center, radius, ~0, QueryTriggerInteraction.Ignore);
+            var hitSet = new HashSet<CombatTarget>();
+            foreach (var col in cols)
+            {
+                var target = col.GetComponentInParent<CombatTarget>();
+                if (target == null || target == selfTarget || !hitSet.Add(target)) continue;
+
+                if (selfTarget != null) target.LastAttackerClientId = selfTarget.OwnerClientId;
+
+                int debuffs = target.Model.CountNegativeEffects();
+                float totalDmg = baseDmg + debuffs * bonusPerDebuff;
+
+                Vector3 away = target.CenterPosition - center;
+                away.y = 0f;
+                if (away.sqrMagnitude < 0.01f) away = transform.forward;
+                target.RecordDeathImpulse(away.normalized * 21f + Vector3.up * 13f, UnityEngine.Random.onUnitSphere * 18f);
+
+                string tag = debuffs > 0 ? $"SHOCK +{debuffs * 10}" : "SHOCK";
+                target.Model.DealDamage(totalDmg, false, cfg, spell.primaryColor, tag);
+                target.Model.RemoveAllDebuffs();
+                target.ApplyScreenShake(0.24f, 0.30f);
+            }
+
+            // Toss any ragdoll corpses caught in the 3m superheated shockwave
+            MageArena.Visuals.MageRagdollCorpse.ApplyAreaImpulseToCorpses(center, radius + 1.0f, 19f, 12f, 18f);
+
+            if (isRmb && selfTarget != null)
+            {
+                float selfDmg = spell.rmbSelfDamage > 0f ? spell.rmbSelfDamage : 15f;
+                selfTarget.Model.DealDamage(selfDmg, true, cfg, spell.primaryColor, "THERMAL");
+                selfTarget.Model.RemoveAllDebuffs();
+                selfTarget.Model.ApplySpeedBuff(0.20f, 3.0f);
+
+                var whooshClip = Resources.Load<AudioClip>("Audio/SFX/sfx_133_speed_whoosh");
+                if (whooshClip != null) SpellAudioPlayer.PlayAt(whooshClip, center, spell.sfxVolume * 0.85f);
+
+                var speedPrefab = Resources.Load<GameObject>("VFX/Spells/VFX_Buff_133_SpeedTrail");
+                if (speedPrefab != null)
+                {
+                    var trail = Instantiate(speedPrefab, transform, false);
+                    trail.transform.localPosition = new Vector3(0f, 0.9f, 0f);
+                    Destroy(trail, 3.15f);
+                }
             }
         }
 
@@ -867,9 +949,24 @@ namespace MageArena.Magic
                 return;
             }
 
-            for (int i = 0; i < count; i++)
+            // Sort candidates by distance from caster so index 0 is ALWAYS the nearest opponent!
+            candidates.Sort((a, b) =>
+                (a.CenterPosition - transform.position).sqrMagnitude.CompareTo(
+                (b.CenterPosition - transform.position).sqrMagnitude));
+
+            // Rebalanced 122 LMB:
+            // - 1 opponent  -> strikes x2 (instead of x3)
+            // - 2 opponents -> strikes x2 on closest (index 0) and x1 on second (index 1)
+            // - 3+ opponents -> strikes 1 bolt on each of the 3 closest opponents
+            int totalBolts = candidates.Count == 1 ? 2 : Mathf.Min(count, 3);
+            for (int i = 0; i < totalBolts; i++)
             {
-                CombatTarget t = candidates[i % candidates.Count];
+                CombatTarget t;
+                if (candidates.Count == 1) t = candidates[0];
+                else if (candidates.Count == 2) t = (i == 1) ? candidates[1] : candidates[0];
+                else t = candidates[i];
+
+                if (selfTarget != null) t.LastAttackerClientId = selfTarget.OwnerClientId;
                 Vector3 hitPt = t.CenterPosition + UnityEngine.Random.insideUnitSphere * 0.2f;
                 SpellVfxHelper.SpawnLightningArc(origin, hitPt, spell.primaryColor, 0.14f, 0.24f);
                 SpellVfxHelper.SpawnPrefabOrBurst(spell.lmbHitVfxPrefab, hitPt, spell.primaryColor, 0.75f, 0.30f, cfg);
@@ -942,7 +1039,15 @@ namespace MageArena.Magic
                 }
             }
 
-            UpdateSteamVisualTransform(effectiveRange);
+            UpdateSteamVisualTransform(effectiveRange, origin, dir);
+
+            // Sync live steam aim direction at ~15 Hz so opponents see/hear our stream AND Server damages host accurately!
+            _steamNetSyncAccum += dt;
+            if (_steamNetSyncAccum >= 0.066f)
+            {
+                _steamNetSyncAccum = 0f;
+                OnNetworkSteamChannelChanged?.Invoke(true, origin, dir);
+            }
 
             _steamTickAccum += dt;
             float interval = Mathf.Max(0.1f, _activeSteamSpell.lmbTickInterval);
@@ -951,25 +1056,120 @@ namespace MageArena.Magic
             float step = _steamTickAccum;
             _steamTickAccum = 0f;
 
-            RaycastHit[] hits = Physics.SphereCastAll(origin, _activeSteamSpell.lmbRadius, dir, effectiveRange, ~0, QueryTriggerInteraction.Ignore);
+            ApplySteamDamageTick(origin, dir, effectiveRange, step, _activeSteamSpell, cfg);
+        }
+
+        public void SetRemoteSteamChannel(bool active, Vector3 origin, Vector3 dir, bool simulateDamage)
+        {
+            if (spellDatabase == null) return;
+            var steamSpell = spellDatabase.GetSpell("13");
+            if (steamSpell == null) return;
+
+            _remoteSteamOrigin = origin;
+            _remoteSteamDir = dir.sqrMagnitude > 0.001f ? dir.normalized : transform.forward;
+            _remoteSteamSimulatesDamage = simulateDamage;
+
+            if (active && !_isRemoteSteamActive)
+            {
+                _isRemoteSteamActive = true;
+                _activeSteamSpell = steamSpell;
+                _steamTickAccum = Mathf.Max(0.1f, steamSpell.lmbTickInterval);
+                EnsureSteamVisualAndAudio(steamSpell, _remoteSteamOrigin, _remoteSteamDir);
+                if (visualSync != null) visualSync.SetChanneling(true);
+            }
+            else if (!active && _isRemoteSteamActive)
+            {
+                _isRemoteSteamActive = false;
+                _remoteSteamSimulatesDamage = false;
+                _activeSteamSpell = null;
+                if (_steamLoopAudio != null && _steamLoopAudio.isPlaying) _steamLoopAudio.Stop();
+                if (_steamVisualCone != null) _steamVisualCone.SetActive(false);
+                if (visualSync != null) visualSync.SetChanneling(false);
+            }
+        }
+
+        private void EnsureSteamVisualAndAudio(SpellDefinition spell, Vector3 origin, Vector3 dir)
+        {
+            if (_steamVisualCone == null)
+            {
+                var steamPrefab = Resources.Load<GameObject>("VFX/Spells/VFX_Stream_13_Steam");
+                if (steamPrefab != null)
+                {
+                    _steamVisualCone = UnityEngine.Object.Instantiate(steamPrefab);
+                    _steamVisualCone.name = "SpellVFX_SteamJet";
+                }
+                else
+                {
+                    _steamVisualCone = new GameObject("SpellVFX_SteamJet");
+                    SpellVfxHelper.SpawnTrailParticles(_steamVisualCone, spell.primaryColor, 0.55f, 65f, spellDatabase != null ? spellDatabase.matrixConfig : null);
+                }
+            }
+
+            UpdateSteamVisualTransform(spell.lmbRange, origin, dir);
+            _steamVisualCone.SetActive(true);
+            foreach (var ps in _steamVisualCone.GetComponentsInChildren<ParticleSystem>(true))
+            {
+                if (!ps.isPlaying) ps.Play();
+            }
+
+            if (spell.lmbLoopSfx != null)
+            {
+                if (_steamLoopAudio == null) _steamLoopAudio = SpellAudioPlayer.AttachLoop(_steamVisualCone, spell.lmbLoopSfx, spell.sfxVolume * 0.7f, 22f);
+                else if (!_steamLoopAudio.isPlaying) _steamLoopAudio.Play();
+            }
+        }
+
+        private void UpdateRemoteSteamChannel(float dt)
+        {
+            if (_activeSteamSpell == null) return;
+            var cfg = spellDatabase.matrixConfig;
+            float effectiveRange = _activeSteamSpell.lmbRange;
+
+            if (RaycastIgnoringOwner(_remoteSteamOrigin, _remoteSteamDir, effectiveRange, out RaycastHit wallHit))
+            {
+                if (wallHit.collider.GetComponentInParent<CombatTarget>() == null)
+                {
+                    effectiveRange = Mathf.Max(0.5f, wallHit.distance);
+                }
+            }
+
+            UpdateSteamVisualTransform(effectiveRange, _remoteSteamOrigin, _remoteSteamDir);
+
+            if (!_remoteSteamSimulatesDamage) return;
+
+            _steamTickAccum += dt;
+            float interval = Mathf.Max(0.1f, _activeSteamSpell.lmbTickInterval);
+            if (_steamTickAccum < interval) return;
+
+            float step = _steamTickAccum;
+            _steamTickAccum = 0f;
+            ApplySteamDamageTick(_remoteSteamOrigin, _remoteSteamDir, effectiveRange, step, _activeSteamSpell, cfg);
+        }
+
+        private void ApplySteamDamageTick(Vector3 origin, Vector3 dir, float effectiveRange, float step, SpellDefinition spell, ElementMatrixConfig cfg)
+        {
+            RaycastHit[] hits = Physics.SphereCastAll(origin, spell.lmbRadius, dir, effectiveRange, ~0, QueryTriggerInteraction.Ignore);
             var processed = new HashSet<CombatTarget>();
             foreach (var h in hits)
             {
                 var target = h.collider.GetComponentInParent<CombatTarget>();
                 if (target == null || target == selfTarget || !processed.Add(target)) continue;
 
-                float distRatio = Mathf.Clamp01(h.distance / Mathf.Max(0.1f, _activeSteamSpell.lmbRange));
-                float dps = Mathf.Lerp(_activeSteamSpell.lmbBaseDamage, _activeSteamSpell.lmbMinFalloffDamage, distRatio);
+                if (selfTarget != null) target.LastAttackerClientId = selfTarget.OwnerClientId;
+                float distRatio = Mathf.Clamp01(h.distance / Mathf.Max(0.1f, spell.lmbRange));
+                float dps = Mathf.Lerp(spell.lmbBaseDamage, spell.lmbMinFalloffDamage, distRatio);
+                target.RecordDeathImpulse(dir.normalized * 15f + Vector3.up * 8f, UnityEngine.Random.onUnitSphere * 11f);
                 target.Model.RemoveBurning(true, cfg);
                 target.Model.DealDamage(dps * step, false, cfg, cfg.steamColor, "STEAM");
             }
+            MageArena.Visuals.MageRagdollCorpse.ApplyDirectionalImpulseToCorpses(origin + dir * Mathf.Min(effectiveRange, 5f), 2.2f, dir * 10f + Vector3.up * 5f, 10f);
         }
 
-        private void UpdateSteamVisualTransform(float range)
+        private void UpdateSteamVisualTransform(float range, Vector3? explicitOrigin = null, Vector3? explicitDir = null)
         {
             if (_steamVisualCone == null) return;
-            Vector3 origin = GetMuzzleOrigin();
-            Vector3 dir = GetAimDirectionFromMuzzle(origin, range);
+            Vector3 origin = explicitOrigin ?? GetMuzzleOrigin();
+            Vector3 dir = explicitDir ?? GetAimDirectionFromMuzzle(origin, range);
             _steamVisualCone.transform.position = origin;
             _steamVisualCone.transform.rotation = Quaternion.LookRotation(dir, Vector3.up);
             float scaleZ = Mathf.Clamp(range / 8f, 0.35f, 1.8f);
@@ -981,6 +1181,7 @@ namespace MageArena.Magic
             if (!_isChannelingSteam) return;
             _isChannelingSteam = false;
             _activeSteamSpell = null;
+            OnNetworkSteamChannelChanged?.Invoke(false, transform.position + Vector3.up, transform.forward);
             if (_steamLoopAudio != null && _steamLoopAudio.isPlaying)
             {
                 _steamLoopAudio.Stop();

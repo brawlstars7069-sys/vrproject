@@ -1,6 +1,7 @@
 using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.InputSystem;
+using UnityEngine.Rendering.Universal;
 using MageArena.Magic;
 using MageArena.Movement;
 
@@ -717,9 +718,22 @@ namespace MageArena.Visuals
 
         private void SetArmsVisible(bool visible)
         {
-            if (viewmodelCamera != null && viewmodelCamera.enabled != visible)
+            // Keep ViewmodelCamera enabled in URP Camera Stack so 3rd-person view NEVER loses the Dark Fantasy post-processing filter!
+            if (viewmodelCamera != null)
             {
-                viewmodelCamera.enabled = visible;
+                if (!viewmodelCamera.enabled) viewmodelCamera.enabled = true;
+                int vmLayer = LayerMask.NameToLayer("Viewmodel");
+                int targetMask = (visible && vmLayer >= 0) ? (1 << vmLayer) : 0;
+                if (viewmodelCamera.cullingMask != targetMask)
+                {
+                    viewmodelCamera.cullingMask = targetMask;
+                }
+                var vmData = viewmodelCamera.GetUniversalAdditionalCameraData();
+                if (vmData != null)
+                {
+                    vmData.renderPostProcessing = true;
+                    vmData.volumeLayerMask = ~0;
+                }
             }
             if (_armRenderers != null)
             {
@@ -731,9 +745,10 @@ namespace MageArena.Visuals
                     }
                 }
             }
-            if (_orbRingRoot != null && _orbRingRoot.gameObject.activeSelf != (visible && !_isCarryingFlag))
+            bool showOrbs = visible && !_isCarryingFlag && (movement == null || movement.Emotes.Pose.Weight < .05f);
+            if (_orbRingRoot != null && _orbRingRoot.gameObject.activeSelf != showOrbs)
             {
-                _orbRingRoot.gameObject.SetActive(visible && !_isCarryingFlag);
+                _orbRingRoot.gameObject.SetActive(showOrbs);
             }
             if (_carriedFlag1P != null && _carriedFlag1P.activeSelf != (visible && _isCarryingFlag))
             {
@@ -815,6 +830,7 @@ namespace MageArena.Visuals
             // 9. Apply final rotations to all 43 bones (distributed supination for zero wrist pinch!)
             ApplyArmRig(_left, _smoothL, isLeft: true);
             ApplyArmRig(_right, _smoothR, isLeft: false);
+            if (movement != null && !freezeDebug) ApplyEmote(movement.Emotes.Pose);
 
             // 10. Soft gravity drape on wide wizard sleeves
             ApplySleeveGravityDrape(_left);
@@ -1965,6 +1981,42 @@ namespace MageArena.Visuals
             ApplyFingerChain(rig.middle, rig.middleBind, p.middleCurl, spreadDeg: -1f * p.fingerSpread * sideSign);
             ApplyFingerChain(rig.ring, rig.ringBind, p.ringCurl, spreadDeg: 6f * p.fingerSpread * sideSign);
             ApplyFingerChain(rig.pinky, rig.pinkyBind, p.pinkyCurl, spreadDeg: 13f * p.fingerSpread * sideSign);
+        }
+
+        private void ApplyEmote(EmotePose pose)
+        {
+            if (pose.Weight <= 0f) return;
+            Transform frame = viewmodelCamera != null ? viewmodelCamera.transform : transform.parent;
+            if (frame == null) return;
+            PoseHand(_left, _smoothL, true);
+            PoseHand(_right, _smoothR, false);
+
+            void PoseHand(ArmRig arm, ArmPose idle, bool left)
+            {
+                float w = pose.Weight;
+                float shaka = left ? 0f : pose.Shaka / w;
+                float middle = left ? 0f : (pose.Gesture - pose.Shaka) / w;
+                var grip = BuildMeleeIdlePose(left);
+                grip.middleCurl = .99f * (1f - middle);
+                grip.pinkyCurl = .99f * (1f - shaka);
+                grip.thumbCurl = 1f - shaka;
+                grip.indexCurl = grip.ringCurl = .99f;
+                grip.supination = Mathf.Lerp(left ? 45f : 148f, 82f, pose.Ski / w);
+                ApplyArmRig(arm, ArmPose.Lerp(idle, grip, w), left);
+                pose.Arm(frame, arm.upperArm, arm.forearm, arm.hand, left, true);
+                if (left || pose.Shaka <= 0f || arm.hand == null) return;
+                // Open the thumb out of the palm plane and spread the little finger.
+                Spread(arm.thumb, arm.hand.right + .38f * arm.hand.up - .10f * arm.hand.forward);
+                Spread(arm.pinky, arm.hand.up - .52f * arm.hand.right);
+            }
+
+            void Spread(Transform[] digit, Vector3 direction)
+            {
+                if (digit[0] == null || digit[1] == null) return;
+                var rot = digit[0].rotation;
+                EmotePose.Aim(digit[0], digit[1], direction);
+                digit[0].rotation = Quaternion.Slerp(rot, digit[0].rotation, pose.Shaka);
+            }
         }
 
         private static void ApplyThumbChain(Transform[] chain, Quaternion[] binds, float curl01, float sideSign)

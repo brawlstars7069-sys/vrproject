@@ -105,6 +105,13 @@ namespace MageArena.Movement
         private float _tornadoLiftDuration;
         private float _tornadoStartY;
         private float _tornadoTargetY;
+        private bool _isEnemyTornadoTrap;
+        private Vector3 _enemyTornadoAnchor;
+        private float _enemyTornadoStartYaw;
+        private float _enemyTornadoHoldDuration;
+        private float _screenShakeTimer;
+        private float _screenShakeDuration;
+        private float _screenShakeIntensity;
         private Vector3 _externalPullVelocity;
 
         public MovementState CurrentState { get; private set; } = MovementState.Idle;
@@ -118,6 +125,7 @@ namespace MageArena.Movement
         public bool IsStunned => _stunTimer > 0f || _tornadoLiftTimer > 0f;
         public bool IsInSelfTornado => _tornadoLiftTimer > 0f;
         public bool IsCursorLocked => _cursorLocked;
+        internal MageEmotes Emotes { get; } = new MageEmotes();
         public bool AllowEscapeCursorToggle { get; set; } = true;
         public float MouseSensitivity => mouseSensitivity;
         public Camera PlayerCamera => playerCamera;
@@ -191,12 +199,60 @@ namespace MageArena.Movement
             _isSliding = false;
             _isDashing = false;
             _isSprinting = false;
+            _isEnemyTornadoTrap = false;
             _tornadoLiftDuration = Mathf.Max(0.2f, duration);
             _tornadoLiftTimer = _tornadoLiftDuration;
             _tornadoStartY = transform.position.y;
             _tornadoTargetY = _tornadoStartY + liftHeight;
             _horizontalVelocity = Vector3.zero;
             _verticalVelocity = 0f;
+        }
+
+        /// <summary>
+        /// Traps a victim hit by 223 Fire Tornado: lifts them smoothly to the peak, then holds them
+        /// suspended in mid-air for holdDuration (2.0s) while spinning 2 full rotations (720 deg)
+        /// and oscillating organically in XYZ like being shaken inside a raging vortex!
+        /// </summary>
+        public void StartEnemyTornadoTrap(Vector3 tornadoCenter, float liftHeight = 4.8f, float holdDuration = 2.0f)
+        {
+            const float liftPhase = 0.45f;
+            _isMantling = false;
+            _isSliding = false;
+            _isDashing = false;
+            _isSprinting = false;
+            _isEnemyTornadoTrap = true;
+            _enemyTornadoHoldDuration = Mathf.Max(0.5f, holdDuration);
+            _tornadoLiftDuration = liftPhase + _enemyTornadoHoldDuration;
+            _tornadoLiftTimer = _tornadoLiftDuration;
+            _tornadoStartY = transform.position.y;
+            _tornadoTargetY = _tornadoStartY + liftHeight;
+            _enemyTornadoAnchor = new Vector3(
+                Mathf.Lerp(transform.position.x, tornadoCenter.x, 0.45f),
+                _tornadoTargetY,
+                Mathf.Lerp(transform.position.z, tornadoCenter.z, 0.45f));
+            _enemyTornadoStartYaw = _yaw;
+            _horizontalVelocity = Vector3.zero;
+            _verticalVelocity = 0f;
+            _stunTimer = Mathf.Max(_stunTimer, _tornadoLiftDuration);
+        }
+
+        public void ApplyScreenShake(float intensity, float duration)
+        {
+            _screenShakeIntensity = Mathf.Max(_screenShakeIntensity, intensity);
+            _screenShakeDuration = Mathf.Max(0.05f, duration);
+            _screenShakeTimer = Mathf.Max(_screenShakeTimer, _screenShakeDuration);
+        }
+
+        public void ResetVelocityAndYaw(float yaw)
+        {
+            _horizontalVelocity = Vector3.zero;
+            _verticalVelocity = 0f;
+            _externalPullVelocity = Vector3.zero;
+            _isSliding = false;
+            _isMantling = false;
+            _isDashing = false;
+            _yaw = yaw;
+            transform.rotation = Quaternion.Euler(0f, _yaw, 0f);
         }
 
         public void ApplyAimKick(float pitchKickDegrees, float yawKickDegrees)
@@ -230,7 +286,24 @@ namespace MageArena.Movement
 
         private void OnDestroy()
         {
+            Emotes.Dispose();
             MageArena.UI.GameSettings.OnSettingsChanged -= ApplySavedSettings;
+        }
+
+        private void OnDisable() => Emotes.Reset();
+
+        private void OnApplicationFocus(bool focused)
+        {
+            if (!focused) Emotes.CloseWheel();
+        }
+
+        private void LateUpdate()
+        {
+            // Includes impulses and forced movement that do not originate from the keyboard.
+            if (Time.timeScale == 0f || !_cursorLocked) return;
+            if (Emotes.Active != MageEmote.None && (_isDashing || IsStunned || IsMantling ||
+                HorizontalSpeed > 0.08f || !IsGrounded || Emotes.LeftAnchor(transform.position)))
+                Emotes.Play(MageEmote.None);
         }
 
         private void ApplySavedSettings()
@@ -242,7 +315,9 @@ namespace MageArena.Movement
         {
             HandleCursorToggle();
 
-            if (_cursorLocked)
+            bool selectingEmote = Emotes.ReadInput(this);
+            if (Time.timeScale == 0f) return;
+            if (_cursorLocked && !selectingEmote)
             {
                 HandleLook();
             }
@@ -544,6 +619,9 @@ namespace MageArena.Movement
             Vector3 velocity = _horizontalVelocity + _externalPullVelocity + Vector3.up * _verticalVelocity;
             _controller.Move(velocity * Time.deltaTime);
 
+            // Prevent high-speed sprinting players from phasing through remote players across network interpolation frames!
+            ResolvePlayerToPlayerCollision();
+
             // Smooth slope/stair descent snap: prevents bouncing or losing grounded state when running down stairs
             if (wasGroundedBeforeMove && !IsGrounded && _verticalVelocity <= 0f)
             {
@@ -563,10 +641,92 @@ namespace MageArena.Movement
             _externalPullVelocity = Vector3.MoveTowards(_externalPullVelocity, Vector3.zero, 18f * Time.deltaTime);
         }
 
+        private void ResolvePlayerToPlayerCollision()
+        {
+            if (_controller == null || !_controller.enabled) return;
+            var allNet = FindObjectsByType<MageArena.Multiplayer.NetworkPlayerController>();
+            if (allNet == null || allNet.Length <= 1) return;
+
+            float myRadius = _controller.radius;
+            Vector3 myPos = transform.position;
+
+            for (int i = 0; i < allNet.Length; i++)
+            {
+                var other = allNet[i];
+                if (other == null || other.gameObject == gameObject || other.IsDead.Value) continue;
+                Vector3 otherPos = other.transform.position;
+
+                // Vertical capsule overlap check
+                if (Mathf.Abs(myPos.y - otherPos.y) > 1.85f) continue;
+
+                Vector3 delta = myPos - otherPos;
+                delta.y = 0f;
+                float dist = delta.magnitude;
+                float minDist = myRadius * 2f + 0.14f;
+                if (dist < minDist)
+                {
+                    Vector3 pushDir = dist > 0.001f ? (delta / dist) : -transform.forward;
+                    pushDir.y = 0f;
+                    pushDir.Normalize();
+                    float overlap = minDist - dist;
+                    _controller.Move(pushDir * (overlap + 0.02f));
+                    myPos = transform.position;
+
+                    // Cancel inward sprint momentum so players solidly block each other instead of tunneling through
+                    float inward = Vector3.Dot(_horizontalVelocity, -pushDir);
+                    if (inward > 0f)
+                    {
+                        _horizontalVelocity += pushDir * inward;
+                    }
+                }
+            }
+        }
+
         private void UpdateSelfTornadoLift()
         {
             _tornadoLiftTimer -= Time.deltaTime;
             float elapsed = _tornadoLiftDuration - Mathf.Max(0f, _tornadoLiftTimer);
+
+            if (_isEnemyTornadoTrap)
+            {
+                const float liftPhase = 0.45f;
+                Vector3 desiredPos;
+                if (elapsed < liftPhase)
+                {
+                    float lt = Mathf.Clamp01(elapsed / liftPhase);
+                    float easeOut = 1f - Mathf.Pow(1f - lt, 2.4f);
+                    desiredPos = new Vector3(
+                        Mathf.Lerp(transform.position.x, _enemyTornadoAnchor.x, Time.deltaTime * 6f),
+                        Mathf.Lerp(_tornadoStartY, _tornadoTargetY, easeOut),
+                        Mathf.Lerp(transform.position.z, _enemyTornadoAnchor.z, Time.deltaTime * 6f));
+                }
+                else
+                {
+                    // Hold suspended at peak for 2.0s: 2 full 360-deg spins (720 deg) + floating turbulent XYZ shake!
+                    float holdElapsed = elapsed - liftPhase;
+                    float holdT = Mathf.Clamp01(holdElapsed / Mathf.Max(0.1f, _enemyTornadoHoldDuration));
+
+                    // Smooth 2 full revolutions (720 degrees) around vertical axis
+                    _yaw = _enemyTornadoStartYaw + holdT * 720f;
+                    transform.rotation = Quaternion.Euler(0f, _yaw, 0f);
+
+                    // Chaotic floating XYZ displacement as if violently buffeted inside the fire tornado
+                    float shakeX = Mathf.Sin(holdElapsed * 7.4f) * 0.44f + Mathf.Cos(holdElapsed * 13.8f) * 0.18f;
+                    float shakeY = Mathf.Sin(holdElapsed * 8.6f) * 0.28f + Mathf.Cos(holdElapsed * 15.2f) * 0.10f;
+                    float shakeZ = Mathf.Cos(holdElapsed * 6.8f) * 0.44f + Mathf.Sin(holdElapsed * 12.4f) * 0.18f;
+                    desiredPos = _enemyTornadoAnchor + new Vector3(shakeX, shakeY, shakeZ);
+                }
+
+                _controller.Move(desiredPos - transform.position);
+                CurrentState = MovementState.Air;
+                if (_tornadoLiftTimer <= 0f)
+                {
+                    _isEnemyTornadoTrap = false;
+                    _verticalVelocity = -2f;
+                }
+                return;
+            }
+
             float t = Mathf.Clamp01(elapsed / _tornadoLiftDuration);
             // Smooth rise to peak, hover, gentle drop near end
             float liftCurve = Mathf.Sin(t * Mathf.PI);
@@ -768,9 +928,15 @@ namespace MageArena.Movement
             playerCamera.fieldOfView = Mathf.Lerp(playerCamera.fieldOfView, targetFov, 10f * Time.deltaTime);
 
             float targetRoll = _isSliding ? slideCameraTilt : 0f;
+            if (_screenShakeTimer > 0f)
+            {
+                _screenShakeTimer = Mathf.Max(0f, _screenShakeTimer - Time.deltaTime);
+                float ratio = _screenShakeTimer / Mathf.Max(0.01f, _screenShakeDuration);
+                targetRoll += Mathf.Sin(Time.time * 58f) * (_screenShakeIntensity * 14f * ratio);
+            }
             Vector3 euler = playerCamera.transform.localEulerAngles;
             float currentZ = euler.z > 180f ? euler.z - 360f : euler.z;
-            float nextZ = Mathf.Lerp(currentZ, targetRoll, 12f * Time.deltaTime);
+            float nextZ = Mathf.Lerp(currentZ, targetRoll, 16f * Time.deltaTime);
             playerCamera.transform.localEulerAngles = new Vector3(euler.x, euler.y, nextZ);
         }
 

@@ -112,6 +112,7 @@ namespace MageArena.Multiplayer
             else if (IsClient)
             {
                 SubmitPlayerNameServerRpc(new FixedString32Bytes(GameSettings.PlayerName));
+                StartCoroutine(ResubmitNameAfterConnect());
             }
 
             OnRosterChanged?.Invoke();
@@ -186,10 +187,23 @@ namespace MageArena.Multiplayer
             OnMatchStateChanged?.Invoke();
         }
 
+        private System.Collections.IEnumerator ResubmitNameAfterConnect()
+        {
+            yield return new WaitForSeconds(0.25f);
+            if (IsSpawned && IsClient && !IsServer)
+            {
+                SubmitPlayerNameServerRpc(new FixedString32Bytes(GameSettings.PlayerName));
+            }
+        }
+
         private void HandleClientConnectedServer(ulong clientId)
         {
             if (clientId == NetworkManager.ServerClientId) return;
-            RegisterOrUpdatePlayer(clientId, $"Mage_{clientId}", isHost: false);
+            // Never overwrite a real nickname if SubmitPlayerNameServerRpc already arrived first!
+            if (!TryGetPlayer(clientId, out _))
+            {
+                RegisterOrUpdatePlayer(clientId, $"Mage_{clientId}", isHost: false);
+            }
         }
 
         private void HandleClientDisconnectedServer(ulong clientId)
@@ -416,7 +430,11 @@ namespace MageArena.Multiplayer
             }
 
             var spawnPoints = FindObjectsByType<MultiplayerSpawnPoint>();
-            Array.Sort(spawnPoints, (a, b) => a.SpawnIndex.CompareTo(b.SpawnIndex));
+            Array.Sort(spawnPoints, (a, b) =>
+            {
+                int idxCmp = a.SpawnIndex.CompareTo(b.SpawnIndex);
+                return idxCmp != 0 ? idxCmp : string.CompareOrdinal(a.name, b.name);
+            });
 
             int redSlot = 0, blueSlot = 0;
             for (int i = 0; i < Players.Count; i++)
@@ -431,8 +449,10 @@ namespace MageArena.Multiplayer
                 }
                 else
                 {
-                    GetSpawnTransform(spawnPoints, p.SpawnSlot, out spawnPos, out spawnRot);
+                    GetSpawnTransform(spawnPoints, i, out spawnPos, out spawnRot);
                 }
+
+                spawnPos = SnapSpawnToGround(spawnPos);
 
                 var go = Instantiate(networkPlayerPrefab, spawnPos, spawnRot);
                 go.name = $"NetPlayer_{p.ClientId}_{p.PlayerName}";
@@ -442,6 +462,7 @@ namespace MageArena.Multiplayer
                 if (npc != null)
                 {
                     npc.SetTeamServer(GameMode.Value == GameModeType.CaptureTheFlag ? p.Team : TeamId.None);
+                    npc.SetAuthoritativeSpawnServer(spawnPos, spawnRot.eulerAngles.y);
                 }
             }
         }
@@ -471,29 +492,52 @@ namespace MageArena.Multiplayer
                 return;
             }
 
-            // Pick spawn point farthest from living opponents
+            // Pick spawn point farthest from living opponents while avoiding stacking on teammates (< 2.5m)
             var allPlayers = FindObjectsByType<NetworkPlayerController>();
             MultiplayerSpawnPoint best = filtered[0];
-            float bestMinDist = -1f;
+            float bestScore = float.NegativeInfinity;
 
             foreach (var sp in filtered)
             {
-                float minDist = float.MaxValue;
+                float minEnemyDist = float.MaxValue;
+                float minAnyDist = float.MaxValue;
                 foreach (var pl in allPlayers)
                 {
                     if (pl.OwnerClientId == victimClientId || pl.IsDead.Value) continue;
                     float d = Vector3.Distance(sp.transform.position, pl.transform.position);
-                    if (d < minDist) minDist = d;
+                    if (d < minAnyDist) minAnyDist = d;
+                    bool isAlly = GameMode.Value == GameModeType.CaptureTheFlag && TryGetPlayer(victimClientId, out var vpd) && vpd.Team != TeamId.None && pl.Team == vpd.Team;
+                    if (!isAlly && d < minEnemyDist) minEnemyDist = d;
                 }
-                if (minDist > bestMinDist)
+                // Heavily penalize spots currently occupied by another player so teammates never spawn inside each other
+                float score = (minEnemyDist < float.MaxValue ? minEnemyDist : 100f) - (minAnyDist < 2.6f ? 1000f : 0f);
+                if (score > bestScore)
                 {
-                    bestMinDist = minDist;
+                    bestScore = score;
                     best = sp;
                 }
             }
 
-            pos = best.transform.position + Vector3.up * 0.15f;
+            pos = SnapSpawnToGround(best.transform.position);
             rot = best.transform.rotation;
+        }
+
+        private static Vector3 SnapSpawnToGround(Vector3 rawPos)
+        {
+            Vector3 probeStart = rawPos + Vector3.up * 4.5f;
+            RaycastHit[] hits = Physics.RaycastAll(probeStart, Vector3.down, 24f, ~0, QueryTriggerInteraction.Ignore);
+            if (hits != null && hits.Length > 0)
+            {
+                Array.Sort(hits, (a, b) => a.distance.CompareTo(b.distance));
+                foreach (var h in hits)
+                {
+                    if (h.collider == null) continue;
+                    if (h.collider.GetComponentInParent<NetworkPlayerController>() != null) continue;
+                    if (h.collider.GetComponentInParent<MageArena.Combat.CombatTarget>() != null) continue;
+                    return new Vector3(rawPos.x, h.point.y + 0.20f, rawPos.z);
+                }
+            }
+            return new Vector3(rawPos.x, Mathf.Max(rawPos.y + 0.25f, 1.0f), rawPos.z);
         }
 
         private static void GetTeamSpawnTransform(MultiplayerSpawnPoint[] allSpawns, TeamId team, int teamSlot, out Vector3 pos, out Quaternion rot)
@@ -509,8 +553,16 @@ namespace MageArena.Multiplayer
             }
             if (teamList.Count > 0)
             {
+                teamList.Sort((a, b) =>
+                {
+                    int c = a.SpawnIndex.CompareTo(b.SpawnIndex);
+                    return c != 0 ? c : string.CompareOrdinal(a.name, b.name);
+                });
                 var sp = teamList[Mathf.Abs(teamSlot) % teamList.Count];
-                pos = sp.transform.position + Vector3.up * 0.15f;
+                // If more players than spawn points, add a clean 2.2m lateral offset so players never overlap
+                int wrapCount = Mathf.Abs(teamSlot) / teamList.Count;
+                Vector3 offset = wrapCount > 0 ? sp.transform.right * (wrapCount * 2.2f * (wrapCount % 2 == 0 ? -1f : 1f)) : Vector3.zero;
+                pos = sp.transform.position + offset + Vector3.up * 0.20f;
                 rot = sp.transform.rotation;
                 return;
             }

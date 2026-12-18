@@ -73,10 +73,12 @@ namespace MageArena.Magic
             }
         }
 
-        // Control & protection
+        // Control, protection & speed buffs
         public float StatusImmunityTimer { get; private set; }
         public float StunTimer { get; private set; }
         public float InvulnerableTimer { get; private set; }
+        public float SpeedBuffPercent { get; private set; }
+        public float SpeedBuffTimer { get; private set; }
 
         public bool IsClean => PrimaryStatus == PrimaryStatusType.None;
         public bool HasWet => PrimaryStatus == PrimaryStatusType.Wet;
@@ -85,6 +87,7 @@ namespace MageArena.Magic
         public bool IsStatusImmune => StatusImmunityTimer > 0f;
         public bool IsStunned => StunTimer > 0f;
         public bool IsInvulnerable => InvulnerableTimer > 0f;
+        public bool HasSpeedBuff => SpeedBuffTimer > 0f && SpeedBuffPercent > 0f;
         public float RemainingBurnDamage => HasBurning ? Mathf.Max(0f, BurnDps * PrimaryTimer + _burnTickAccum) : 0f;
 
         private float _burnTickAccum;
@@ -219,6 +222,26 @@ namespace MageArena.Magic
             InvulnerableTimer = Mathf.Max(InvulnerableTimer, duration);
         }
 
+        public void ApplySpeedBuff(float bonusPercent, float duration)
+        {
+            if (bonusPercent <= 0f || duration <= 0f) return;
+            SpeedBuffPercent = Mathf.Max(SpeedBuffPercent, bonusPercent);
+            SpeedBuffTimer = Mathf.Max(SpeedBuffTimer, duration);
+        }
+
+        /// <summary>
+        /// Counts distinct active negative status effects on this target (used by 133 Thermal Shock bonus damage).
+        /// </summary>
+        public int CountNegativeEffects()
+        {
+            int count = 0;
+            if (PrimaryStatus != PrimaryStatusType.None) count++;
+            if (HasScald) count++;
+            if (IsStunned) count++;
+            if (ExternalSlowPercent > 0.001f) count++;
+            return count;
+        }
+
         public bool ConsumeFireBlockCharge()
         {
             if (HasWet && FireBlockCharges > 0)
@@ -305,7 +328,9 @@ namespace MageArena.Magic
 
         public float GetSpeedMultiplier(ElementMatrixConfig cfg)
         {
-            return Mathf.Clamp(1f - GetMaxSlowPercent(cfg), 0.1f, 1f);
+            float slowMult = Mathf.Clamp(1f - GetMaxSlowPercent(cfg), 0.1f, 1f);
+            float buffMult = HasSpeedBuff ? (1f + SpeedBuffPercent) : 1f;
+            return Mathf.Clamp(slowMult * buffMult, 0.1f, 2.0f);
         }
 
         public float DealDamage(float amount, bool isSelfDamage, ElementMatrixConfig cfg, Color? popupColor = null, string tag = null)
@@ -377,6 +402,11 @@ namespace MageArena.Magic
             if (StatusImmunityTimer > 0f) StatusImmunityTimer = Mathf.Max(0f, StatusImmunityTimer - dt);
             if (StunTimer > 0f) StunTimer = Mathf.Max(0f, StunTimer - dt);
             if (InvulnerableTimer > 0f) InvulnerableTimer = Mathf.Max(0f, InvulnerableTimer - dt);
+            if (SpeedBuffTimer > 0f)
+            {
+                SpeedBuffTimer = Mathf.Max(0f, SpeedBuffTimer - dt);
+                if (SpeedBuffTimer <= 0f) SpeedBuffPercent = 0f;
+            }
 
             for (int i = _externalSlows.Count - 1; i >= 0; i--)
             {

@@ -412,5 +412,35 @@ namespace MageArena.Tests
             Assert.AreEqual(0f, elecRes.FinalDamage, 0.01f);
             Assert.AreEqual(100f, self.CurrentHp, 0.01f);
         }
+
+        [Test]
+        public void ThermalShock133_CountsNegativeEffects_CleansesAndGrantsSpeedBuff()
+        {
+            var m = new ElementalStatusModel(100f);
+            Assert.AreEqual(0, m.CountNegativeEffects());
+
+            m.ApplyBurning(6f, 3f);
+            Assert.AreEqual(1, m.CountNegativeEffects());
+
+            m.ApplyScald(8f, 3f);
+            m.ApplyExternalSlow(0.30f, 3f);
+            Assert.AreEqual(3, m.CountNegativeEffects());
+
+            // 35 base + 10 * 3 debuffs = 65 damage, then cleanse all debuffs
+            m.DealDamage(35f + m.CountNegativeEffects() * 10f, false, _cfg);
+            m.RemoveAllDebuffs();
+            Assert.AreEqual(35f, m.CurrentHp, 0.01f);
+            Assert.AreEqual(0, m.CountNegativeEffects());
+
+            // RMB grants +20% speed buff for 3.0s
+            m.ApplySpeedBuff(0.20f, 3.0f);
+            Assert.IsTrue(m.HasSpeedBuff);
+            Assert.AreEqual(1.20f, m.GetSpeedMultiplier(_cfg), 0.001f);
+
+            // Expires cleanly after 3.1s
+            m.Tick(3.1f, _cfg, 0.5f);
+            Assert.IsFalse(m.HasSpeedBuff);
+            Assert.AreEqual(1.0f, m.GetSpeedMultiplier(_cfg), 0.001f);
+        }
     }
 }

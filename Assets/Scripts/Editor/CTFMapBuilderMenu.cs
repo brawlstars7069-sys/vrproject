@@ -1135,10 +1135,10 @@ namespace MageArena.EditorTools
             // 2. Balanced Dark Fantasy color grading: richer & brighter than black-and-white,
             //    yet noticeably darker, moodier & more cohesive than the original bright cartoon look!
             var ca = AddPersistentVolumeComponent<ColorAdjustments>(profile);
-            ca.postExposure.Override(0.22f);
-            ca.contrast.Override(13f);
-            ca.saturation.Override(-24f);
-            ca.colorFilter.Override(new Color(0.95f, 0.98f, 0.96f));
+            ca.postExposure.Override(0.26f);
+            ca.contrast.Override(10f);
+            ca.saturation.Override(-12f);
+            ca.colorFilter.Override(new Color(0.96f, 0.98f, 0.97f));
 
             // 3. Gentle ChannelMixer to keep lush moss-emerald foliage without neon lime pop
             var cm = AddPersistentVolumeComponent<ChannelMixer>(profile);
@@ -1154,7 +1154,7 @@ namespace MageArena.EditorTools
 
             // 5. Lift crushed shadows so castle interiors stay comfortably readable in PvP!
             var smh = AddPersistentVolumeComponent<ShadowsMidtonesHighlights>(profile);
-            smh.shadows.Override(new Vector4(0.96f, 0.98f, 1.00f, 0.08f));
+            smh.shadows.Override(new Vector4(0.96f, 0.98f, 1.00f, 0.11f));
             smh.midtones.Override(new Vector4(0.97f, 0.98f, 0.97f, 0.02f));
             smh.highlights.Override(new Vector4(1.00f, 1.00f, 0.98f, 0.0f));
 

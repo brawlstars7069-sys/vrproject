@@ -9,7 +9,7 @@ namespace MageArena.UI
     public class PauseMenuController : MonoBehaviour
     {
         [Header("Navigation")]
-        [SerializeField] private string mainMenuSceneName = "MainMenuScene";
+        [SerializeField] private string mainMenuSceneName = "AlchemyMenuScene";
         [SerializeField] private MageMovementController movement;
 
         private Canvas _canvas;

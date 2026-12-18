@@ -11,11 +11,16 @@ namespace MageArena.UI
         [Header("Scene Navigation")]
         [SerializeField] private string gameSceneName = "NordicArenaScene";
 
-        [Header("Camera Subtle Breathing Sway")]
+        [Header("Camera Subtle Breathing Sway & Cursor Look")]
         [SerializeField] private Camera menuCamera;
-        [SerializeField] private float swayAmountX = 0.08f;
-        [SerializeField] private float swayAmountY = 0.04f;
+        [SerializeField] private float swayAmountX = 0.06f;
+        [SerializeField] private float swayAmountY = 0.03f;
         [SerializeField] private float swaySpeed = 0.35f;
+        [SerializeField] private float cursorLookYawDeg = 2.4f;
+        [SerializeField] private float cursorLookPitchDeg = 1.35f;
+        [SerializeField] private float cursorParallaxX = 0.09f;
+        [SerializeField] private float cursorParallaxY = 0.05f;
+        [SerializeField] private float cursorSmoothSpeed = 4.2f;
 
         private Canvas _canvas;
         private RectTransform _mainPanel;
@@ -26,6 +31,7 @@ namespace MageArena.UI
 
         private Vector3 _camBasePos;
         private Quaternion _camBaseRot;
+        private Vector2 _smoothedCursorNorm;
 
         public bool IsSettingsOpen => _settingsPanel != null && _settingsPanel.gameObject.activeSelf;
         public bool IsMapSelectOpen => _mapSelectPanel != null && _mapSelectPanel.gameObject.activeSelf;
@@ -45,7 +51,10 @@ namespace MageArena.UI
 
             MenuUiFactory.EnsureEventSystem();
             BuildUI();
-            GameMusicPlayer.PlayMainMenuMusic();
+            if (!StartupIntroController.IsIntroActive)
+            {
+                GameMusicPlayer.PlayMainMenuMusic();
+            }
         }
 
         private void OnDestroy()
@@ -54,16 +63,39 @@ namespace MageArena.UI
 
         private void Update()
         {
-            // Subtle cinematic camera breathing
+            // Subtle cinematic camera breathing + gentle cursor look tracking (preserving Dutch tilt roll!)
             if (menuCamera != null)
             {
+                float dt = Time.unscaledDeltaTime;
+                Vector2 targetCursor = Vector2.zero;
+                var mouse = Mouse.current;
+                if (mouse != null && Screen.width > 0 && Screen.height > 0)
+                {
+                    Vector2 mp = mouse.position.ReadValue();
+                    float nx = Mathf.Clamp((mp.x / Screen.width - 0.5f) * 2f, -1f, 1f);
+                    float ny = Mathf.Clamp((mp.y / Screen.height - 0.5f) * 2f, -1f, 1f);
+                    targetCursor = new Vector2(nx, ny);
+                }
+
+                float blend = 1f - Mathf.Exp(-cursorSmoothSpeed * Mathf.Max(0.0001f, dt));
+                _smoothedCursorNorm = Vector2.Lerp(_smoothedCursorNorm, targetCursor, blend);
+
                 float t = Time.time * swaySpeed;
-                Vector3 offset = new Vector3(
+                Vector3 breathOffset = new Vector3(
                     Mathf.Sin(t) * swayAmountX,
                     Mathf.Sin(t * 0.7f + 0.8f) * swayAmountY,
                     0f);
-                menuCamera.transform.position = _camBasePos + offset;
-                menuCamera.transform.rotation = _camBaseRot;
+                Vector3 cursorOffset =
+                    (_camBaseRot * Vector3.right) * (_smoothedCursorNorm.x * cursorParallaxX) +
+                    (_camBaseRot * Vector3.up) * (_smoothedCursorNorm.y * cursorParallaxY);
+
+                Quaternion lookOffset = Quaternion.Euler(
+                    -_smoothedCursorNorm.y * cursorLookPitchDeg,
+                    _smoothedCursorNorm.x * cursorLookYawDeg,
+                    0f);
+
+                menuCamera.transform.position = _camBasePos + breathOffset + cursorOffset;
+                menuCamera.transform.rotation = _camBaseRot * lookOffset;
             }
 
             var kb = Keyboard.current;
@@ -234,6 +266,13 @@ namespace MageArena.UI
             nLbl.rectTransform.sizeDelta = new Vector2(0f, 20f);
 
             _nicknameInput = MenuUiFactory.CreateInputField(nickCard, "NicknameInput", "Введите никнейм...", GameSettings.PlayerName, characterLimit: 16);
+            _nicknameInput.onValueChanged.AddListener(val =>
+            {
+                if (!string.IsNullOrWhiteSpace(val))
+                {
+                    GameSettings.PlayerName = val;
+                }
+            });
             _nicknameInput.onEndEdit.AddListener(val =>
             {
                 GameSettings.PlayerName = val;

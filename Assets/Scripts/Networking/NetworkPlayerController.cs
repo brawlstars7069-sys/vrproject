@@ -51,6 +51,12 @@ namespace MageArena.Multiplayer
             0, NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Server);
         public readonly NetworkVariable<byte> NetCarriedFlagTeam = new NetworkVariable<byte>(
             0, NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Server);
+        public readonly NetworkVariable<Vector3> NetSpawnPos = new NetworkVariable<Vector3>(
+            Vector3.zero, NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Server);
+        public readonly NetworkVariable<float> NetSpawnYaw = new NetworkVariable<float>(
+            0f, NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Server);
+        public readonly NetworkVariable<bool> HasAuthoritativeSpawn = new NetworkVariable<bool>(
+            false, NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Server);
 
         public TeamId Team => (TeamId)NetTeam.Value;
         public byte CarriedFlagTeam => NetCarriedFlagTeam.Value;
@@ -63,6 +69,15 @@ namespace MageArena.Multiplayer
         public void SetCarriedFlagServer(byte flagTeam)
         {
             if (IsServer) NetCarriedFlagTeam.Value = flagTeam;
+        }
+
+        public void SetAuthoritativeSpawnServer(Vector3 pos, float yaw)
+        {
+            if (!IsServer) return;
+            NetSpawnPos.Value = pos;
+            NetSpawnYaw.Value = yaw;
+            HasAuthoritativeSpawn.Value = true;
+            TeleportAfterRespawnClientRpc(pos, yaw);
         }
 
         public void ClampRespawnTimerServer(float maxSeconds)
@@ -80,6 +95,7 @@ namespace MageArena.Multiplayer
         private float _serverRespawnTimer;
         private Canvas _nameplateCanvas;
         private Text _nameplateText;
+        private GameObject _nameplateHpBarRoot;
         private Image _nameplateHpFill;
         private MageRagdollCorpse _activeCorpse;
         private float _sendAccum;
@@ -90,6 +106,7 @@ namespace MageArena.Multiplayer
         private const byte FlagMantling = 1 << 3;
         private const byte FlagStunned = 1 << 4;
         private const byte FlagChanneling = 1 << 5;
+        private const int EmoteShift = 6;
 
         public override void OnNetworkSpawn()
         {
@@ -99,6 +116,11 @@ namespace MageArena.Multiplayer
             {
                 combatTarget.OwnerClientId = OwnerClientId;
                 combatTarget.IsNetworkControlled = true;
+                if (IsServer)
+                {
+                    combatTarget.OnTornadoTrapped += HandleTornadoTrappedServer;
+                    combatTarget.OnScreenShakeRequested += HandleScreenShakeServer;
+                }
             }
 
             if (IsServer)
@@ -136,10 +158,16 @@ namespace MageArena.Multiplayer
             NetTeam.OnValueChanged -= HandleNetTeamChanged;
             NetCarriedFlagTeam.OnValueChanged -= HandleCarriedFlagChanged;
 
+            if (combatTarget != null)
+            {
+                combatTarget.OnTornadoTrapped -= HandleTornadoTrappedServer;
+                combatTarget.OnScreenShakeRequested -= HandleScreenShakeServer;
+            }
             if (spellCaster != null)
             {
                 spellCaster.OnNetworkSpellCast -= HandleLocalSpellCast;
                 spellCaster.OnNetworkMeleeAttack -= HandleLocalMeleeAttack;
+                spellCaster.OnNetworkSteamChannelChanged -= HandleLocalSteamChannel;
             }
             DespawnCorpse();
         }
@@ -183,6 +211,7 @@ namespace MageArena.Multiplayer
                 spellCaster.AcceptLocalInput = true;
                 spellCaster.OnNetworkSpellCast += HandleLocalSpellCast;
                 spellCaster.OnNetworkMeleeAttack += HandleLocalMeleeAttack;
+                spellCaster.OnNetworkSteamChannelChanged += HandleLocalSteamChannel;
             }
             if (mainCamera != null) mainCamera.enabled = true;
             if (audioListener != null) audioListener.enabled = true;
@@ -193,8 +222,36 @@ namespace MageArena.Multiplayer
             // Wire scene HUDs & PauseMenu to this local networked player!
             WireLocalHudAndPauseMenu();
 
+            // Guarantee client lands cleanly ON TOP of the authoritative spawn point (never under terrain!)
+            Vector3 safePos = HasAuthoritativeSpawn.Value ? NetSpawnPos.Value : transform.position;
+            float safeYaw = HasAuthoritativeSpawn.Value ? NetSpawnYaw.Value : transform.eulerAngles.y;
+            ApplySafeTeleport(safePos, safeYaw);
             NetPosition.Value = transform.position;
             NetYaw.Value = transform.eulerAngles.y;
+        }
+
+        private void ApplySafeTeleport(Vector3 pos, float yaw)
+        {
+            // Safety ground probe on client so even before physics settles we never land below ground
+            RaycastHit[] hits = Physics.RaycastAll(pos + Vector3.up * 4f, Vector3.down, 20f, ~0, QueryTriggerInteraction.Ignore);
+            if (hits != null && hits.Length > 0)
+            {
+                System.Array.Sort(hits, (a, b) => a.distance.CompareTo(b.distance));
+                foreach (var h in hits)
+                {
+                    if (h.collider == null) continue;
+                    if (h.collider.GetComponentInParent<NetworkPlayerController>() != null) continue;
+                    if (h.collider.GetComponentInParent<CombatTarget>() != null) continue;
+                    if (pos.y < h.point.y + 0.12f) pos.y = h.point.y + 0.22f;
+                    break;
+                }
+            }
+
+            if (_cc != null) _cc.enabled = false;
+            transform.position = pos;
+            transform.rotation = Quaternion.Euler(0f, yaw, 0f);
+            if (movement != null) movement.ResetVelocityAndYaw(yaw);
+            if (_cc != null) _cc.enabled = true;
         }
 
         private void ConfigureRemoteProxy()
@@ -284,6 +341,8 @@ namespace MageArena.Multiplayer
                 if (visualSync != null)
                 {
                     byte f = NetAnimFlags.Value;
+                    if (movement != null)
+                        movement.Emotes.Play(IsDead.Value || matchOver ? MageEmote.None : (MageEmote)(f >> EmoteShift));
                     visualSync.ApplyNetworkAnimState(
                         NetSpeed.Value,
                         (f & FlagGrounded) != 0,
@@ -314,6 +373,7 @@ namespace MageArena.Multiplayer
                 if (movement.CurrentState == MovementState.Crouch) f |= FlagCrouching;
                 if (movement.CurrentState == MovementState.Mantle) f |= FlagMantling;
                 if (movement.IsStunned) f |= FlagStunned;
+                f |= (byte)((int)movement.Emotes.Active << EmoteShift);
             }
             if (spellCaster != null && spellCaster.IsChannelingSteam) f |= FlagChanneling;
             return f;
@@ -401,14 +461,11 @@ namespace MageArena.Multiplayer
         [Rpc(SendTo.Everyone)]
         private void TeleportAfterRespawnClientRpc(Vector3 pos, float yaw)
         {
-            if (_cc != null) _cc.enabled = false;
-            transform.position = pos;
-            transform.rotation = Quaternion.Euler(0f, yaw, 0f);
-            if (_cc != null) _cc.enabled = true;
+            ApplySafeTeleport(pos, yaw);
 
             if (IsOwner)
             {
-                NetPosition.Value = pos;
+                NetPosition.Value = transform.position;
                 NetYaw.Value = yaw;
                 if (combatTarget != null && combatTarget.Model != null)
                 {
@@ -516,6 +573,64 @@ namespace MageArena.Multiplayer
             MeleeAttackServerRpc(origin, dir);
         }
 
+        private void HandleLocalSteamChannel(bool active, Vector3 origin, Vector3 dir)
+        {
+            if (!IsOwner || !IsSpawned) return;
+            SetSteamChannelServerRpc(active, origin, dir);
+        }
+
+        private void HandleTornadoTrappedServer(Vector3 center, float liftHeight, float holdDuration)
+        {
+            if (!IsServer || !IsSpawned) return;
+            ApplyTornadoTrapClientRpc(center, liftHeight, holdDuration);
+        }
+
+        private void HandleScreenShakeServer(float intensity, float duration)
+        {
+            if (!IsServer || !IsSpawned) return;
+            ApplyScreenShakeClientRpc(intensity, duration);
+        }
+
+        [Rpc(SendTo.Owner)]
+        private void ApplyTornadoTrapClientRpc(Vector3 center, float liftHeight, float holdDuration)
+        {
+            if (movement != null && movement.enabled)
+            {
+                movement.StartEnemyTornadoTrap(center, liftHeight, holdDuration);
+            }
+        }
+
+        [Rpc(SendTo.Owner)]
+        private void ApplyScreenShakeClientRpc(float intensity, float duration)
+        {
+            if (movement != null && movement.enabled)
+            {
+                movement.ApplyScreenShake(intensity, duration);
+            }
+        }
+
+        [Rpc(SendTo.Server, InvokePermission = RpcInvokePermission.Owner)]
+        private void SetSteamChannelServerRpc(bool active, Vector3 origin, Vector3 dir)
+        {
+            // Non-host client's Steam 13 must run on Server to deal authoritative damage to Host & others!
+            if (!IsOwner && spellCaster != null)
+            {
+                spellCaster.SetRemoteSteamChannel(active, origin, dir, simulateDamage: true);
+            }
+            BroadcastSteamChannelClientRpc(active, origin, dir, OwnerClientId);
+        }
+
+        [Rpc(SendTo.Everyone)]
+        private void BroadcastSteamChannelClientRpc(bool active, Vector3 origin, Vector3 dir, ulong casterClientId)
+        {
+            if (NetworkManager.Singleton != null && NetworkManager.Singleton.LocalClientId == casterClientId) return;
+            if (IsServer) return;
+            if (spellCaster != null)
+            {
+                spellCaster.SetRemoteSteamChannel(active, origin, dir, simulateDamage: false);
+            }
+        }
+
         [Rpc(SendTo.Server, InvokePermission = RpcInvokePermission.Owner)]
         private void CastSpellServerRpc(string canonicalCode, bool isSelfCast, Vector3 origin, Vector3 dir)
         {
@@ -592,6 +707,7 @@ namespace MageArena.Multiplayer
             barBgRt.offsetMin = Vector2.zero;
             barBgRt.offsetMax = Vector2.zero;
             barBg.GetComponent<Image>().color = new Color(0.15f, 0.16f, 0.20f, 0.9f);
+            _nameplateHpBarRoot = barBg;
 
             var fillGo = new GameObject("HpFill", typeof(RectTransform), typeof(Image));
             fillGo.transform.SetParent(barBg.transform, false);
@@ -627,7 +743,40 @@ namespace MageArena.Multiplayer
                 }
             }
 
-            if (_nameplateHpFill != null)
+            bool isAlly = false;
+            var lobby = LobbyAndMatchManager.Instance;
+            if (lobby != null && lobby.GameMode.Value == GameModeType.CaptureTheFlag && NetworkManager.Singleton != null)
+            {
+                if (lobby.TryGetPlayer(NetworkManager.Singleton.LocalClientId, out var localPd)
+                    && localPd.Team != TeamId.None && localPd.Team == Team)
+                {
+                    isAlly = true;
+                }
+            }
+
+            if (_nameplateHpBarRoot != null && _nameplateHpBarRoot.activeSelf != isAlly)
+            {
+                _nameplateHpBarRoot.SetActive(isAlly);
+            }
+
+            if (_nameplateText != null)
+            {
+                if (isAlly)
+                {
+                    _nameplateText.alignment = TextAnchor.UpperCenter;
+                    _nameplateText.rectTransform.anchorMin = new Vector2(0f, 0.35f);
+                    _nameplateText.rectTransform.anchorMax = new Vector2(1f, 1f);
+                }
+                else
+                {
+                    // Enemy: show ONLY nickname centered cleanly without HP bar!
+                    _nameplateText.alignment = TextAnchor.MiddleCenter;
+                    _nameplateText.rectTransform.anchorMin = Vector2.zero;
+                    _nameplateText.rectTransform.anchorMax = Vector2.one;
+                }
+            }
+
+            if (isAlly && _nameplateHpFill != null)
             {
                 float maxHp = combatTarget != null && combatTarget.Model != null ? Mathf.Max(1f, combatTarget.Model.MaxHp) : 100f;
                 float pct = Mathf.Clamp01(NetHp.Value / maxHp);

@@ -241,7 +241,7 @@ namespace MageArena.UI
         public static RectTransform CreateSettingsCard(Transform parent, System.Action onClose)
         {
             var card = CreatePanel(parent, "SettingsPanel", PanelBg, withBorder: true);
-            card.sizeDelta = new Vector2(490f, 590f);
+            card.sizeDelta = new Vector2(510f, 650f);
 
             var layout = card.gameObject.AddComponent<VerticalLayoutGroup>();
             layout.padding = new RectOffset(30, 30, 22, 22);
@@ -271,7 +271,7 @@ namespace MageArena.UI
             CreateDivider(card, "Divider", new Color(AccentGold.r, AccentGold.g, AccentGold.b, 0.35f), 2f);
 
             // --- Page 1: Audio & Controls ---
-            var audioPage = CreateSettingsPage(card, "AudioPage", 370f);
+            var audioPage = CreateSettingsPage(card, "AudioPage", 430f);
             CreateSliderRow(audioPage.transform, "Общая громкость", 0f, 1f, GameSettings.Volume, out var volumeSlider, out var volumeText);
             CreateSliderRow(audioPage.transform, "Громкость эффектов", 0f, 1f, GameSettings.EffectsVolume, out var effectsSlider, out var effectsText);
             CreateSliderRow(audioPage.transform, "Громкость фона", 0f, 1f, GameSettings.AmbientVolume, out var ambientSlider, out var ambientText);
@@ -279,9 +279,11 @@ namespace MageArena.UI
             CreateSliderRow(audioPage.transform, "Чувствительность мыши", GameSettings.MinSensitivity, GameSettings.MaxSensitivity, GameSettings.MouseSensitivity, out var sensSlider, out var sensText);
 
             // --- Page 2: Graphics ---
-            var graphicsPage = CreateSettingsPage(card, "GraphicsPage", 370f);
+            var graphicsPage = CreateSettingsPage(card, "GraphicsPage", 430f);
             CreateSelectorRow(graphicsPage.transform, "Режим экрана", out var screenModePrevBtn, out var screenModeNextBtn, out var screenModeValueText);
             CreateSelectorRow(graphicsPage.transform, "Разрешение экрана", out var resPrevBtn, out var resNextBtn, out var resValueText);
+            CreateSelectorRow(graphicsPage.transform, "Соотношение сторон", out var aspectPrevBtn, out var aspectNextBtn, out var aspectValueText);
+            CreateToggleRow(graphicsPage.transform, "Растягивать по экрану", out var stretchToggleBtn, out var stretchBtnText, out var stretchBtnImg);
             CreateSelectorRow(graphicsPage.transform, "Ограничение FPS", out var fpsPrevBtn, out var fpsNextBtn, out var fpsLimitValueText);
             CreateToggleRow(graphicsPage.transform, "Показывать FPS", out var showFpsToggleBtn, out var showFpsBtnText, out var showFpsBtnImg);
 
@@ -309,6 +311,8 @@ namespace MageArena.UI
                 sensSlider, sensText,
                 screenModePrevBtn, screenModeNextBtn, screenModeValueText,
                 resPrevBtn, resNextBtn, resValueText,
+                aspectPrevBtn, aspectNextBtn, aspectValueText,
+                stretchToggleBtn, stretchBtnText, stretchBtnImg,
                 fpsPrevBtn, fpsNextBtn, fpsLimitValueText,
                 showFpsToggleBtn, showFpsBtnText, showFpsBtnImg,
                 resetBtn, closeBtn, onClose);
@@ -322,7 +326,7 @@ namespace MageArena.UI
             page.transform.SetParent(parent, false);
             page.GetComponent<RectTransform>().sizeDelta = new Vector2(0f, height);
             var vlg = page.GetComponent<VerticalLayoutGroup>();
-            vlg.spacing = 10f;
+            vlg.spacing = 7f;
             vlg.childAlignment = TextAnchor.UpperCenter;
             vlg.childControlWidth = true;
             vlg.childControlHeight = false;
@@ -337,19 +341,19 @@ namespace MageArena.UI
         {
             var container = new GameObject(labelText + "_Row", typeof(RectTransform), typeof(VerticalLayoutGroup));
             container.transform.SetParent(parent, false);
-            container.GetComponent<RectTransform>().sizeDelta = new Vector2(0f, 76f);
+            container.GetComponent<RectTransform>().sizeDelta = new Vector2(0f, 64f);
             var vlg = container.GetComponent<VerticalLayoutGroup>();
-            vlg.spacing = 6f;
+            vlg.spacing = 4f;
             vlg.childControlWidth = true;
             vlg.childControlHeight = false;
             vlg.childForceExpandWidth = true;
 
-            var lbl = CreateText(container.transform, "Label", labelText, 19, TextPrimary, TextAnchor.MiddleLeft);
-            lbl.rectTransform.sizeDelta = new Vector2(0f, 24f);
+            var lbl = CreateText(container.transform, "Label", labelText, 18, TextPrimary, TextAnchor.MiddleLeft);
+            lbl.rectTransform.sizeDelta = new Vector2(0f, 22f);
 
             var row = new GameObject("Controls", typeof(RectTransform), typeof(HorizontalLayoutGroup));
             row.transform.SetParent(container.transform, false);
-            row.GetComponent<RectTransform>().sizeDelta = new Vector2(0f, 40f);
+            row.GetComponent<RectTransform>().sizeDelta = new Vector2(0f, 36f);
             var hlg = row.GetComponent<HorizontalLayoutGroup>();
             hlg.spacing = 8f;
             hlg.childControlWidth = true;
@@ -375,18 +379,18 @@ namespace MageArena.UI
         {
             var row = new GameObject(labelText + "_Row", typeof(RectTransform), typeof(HorizontalLayoutGroup));
             row.transform.SetParent(parent, false);
-            row.GetComponent<RectTransform>().sizeDelta = new Vector2(0f, 48f);
+            row.GetComponent<RectTransform>().sizeDelta = new Vector2(0f, 42f);
             var hlg = row.GetComponent<HorizontalLayoutGroup>();
             hlg.spacing = 12f;
             hlg.childControlWidth = true;
             hlg.childControlHeight = true;
             hlg.childForceExpandWidth = false;
 
-            var lbl = CreateText(row.transform, "Label", labelText, 19, TextPrimary, TextAnchor.MiddleLeft);
+            var lbl = CreateText(row.transform, "Label", labelText, 18, TextPrimary, TextAnchor.MiddleLeft);
             lbl.gameObject.AddComponent<LayoutElement>().flexibleWidth = 1f;
 
             toggleBtn = CreateCompactButton(row.transform, "ToggleBtn", "Выкл", false);
-            toggleBtn.gameObject.AddComponent<LayoutElement>().preferredWidth = 130f;
+            toggleBtn.gameObject.AddComponent<LayoutElement>().preferredWidth = 165f;
             btnText = toggleBtn.GetComponentInChildren<Text>();
             btnImg = toggleBtn.GetComponent<Image>();
         }

@@ -441,6 +441,14 @@ namespace MageArena.Visuals
 
             Vector3 rootPos = c.rootBone.position;
             Vector3 restDir1 = c.rootBone.TransformDirection(c.rootLocalAimAxis).normalized;
+            // The open cuff hangs from the forearm even when the palm turns up.
+            if (movement != null)
+            {
+                var pose = movement.Emotes.Pose;
+                float weight = c.rootBone.name == "sleeve_mid.R" ? pose.Weight : pose.Ski;
+                if (weight > 0f)
+                    restDir1 = Vector3.Slerp(restDir1, Vector3.down, weight * .76f).normalized;
+            }
             Vector3 targetDir1 = Vector3.Slerp(restDir1, Vector3.down, 0.35f).normalized;
             Vector3 targetMidPos = rootPos + targetDir1 * c.rootLength;
 

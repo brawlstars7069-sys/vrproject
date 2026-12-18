@@ -89,7 +89,7 @@ MonoBehaviour:
   lmbCastVfxPrefab: {fileID: 0}
   lmbProjectileVfxPrefab: {fileID: 0}
   lmbHitVfxPrefab: {fileID: 971192213106491474, guid: 538a00a4708fb964ab79c8663b6da688, type: 3}
-  rmbCastVfxPrefab: {fileID: 0}
+  rmbCastVfxPrefab: {fileID: 5783768660166285347, guid: a301fb697b180ed4dbe69ca8004fccf0, type: 3}
   lmbCastSfx: {fileID: 8300000, guid: e0d0037ea399bb94db9bb34edeace99e, type: 3}
   lmbHitSfx: {fileID: 8300000, guid: d08bd9e806c0a104dbeb06e26a85d046, type: 3}
   lmbLoopSfx: {fileID: 0}

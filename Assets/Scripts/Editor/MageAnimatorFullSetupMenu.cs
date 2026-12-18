@@ -44,11 +44,16 @@ namespace MageArena.EditorTools
             if (hoodMat.HasProperty("_Cull")) hoodMat.SetFloat("_Cull", 0f); // Double-sided pure pitch black!
             EditorUtility.SetDirty(hoodMat);
 
-            // 2. Calibrate character & FPS hand materials: matte stylized dark-fantasy cloth/skin, ZERO glossy specular reflections!
-            CalibrateMatteMaterial(matDir + "/Mat_Mage_Robe.mat", smoothness: 0.06f, bumpScale: 0.38f, stripMetallicMap: false);
-            CalibrateMatteMaterial("Assets/Resources/CTF/Mat_Mage_Robe_Blue.mat", smoothness: 0.06f, bumpScale: 0.38f, stripMetallicMap: false);
-            CalibrateMatteMaterial(matDir + "/Mat_Mage_Trousers.mat", smoothness: 0.05f, bumpScale: 0.32f, stripMetallicMap: false);
-            CalibrateMatteMaterial(matDir + "/Mat_FPS_Hands.mat", smoothness: 0.07f, bumpScale: 0.35f, stripMetallicMap: true);
+            // 2. Calibrate character & FPS hand materials: matte stylized dark-fantasy cloth/skin, ZERO glossy specular reflections,
+            //    PLUS balanced albedo-mapped self-illumination so characters stay vividly readable under the Dark Fantasy camera filter (never pitch-black!).
+            CalibrateMatteMaterial(matDir + "/Mat_Mage_Robe.mat", smoothness: 0.06f, bumpScale: 0.35f, stripMetallicMap: false,
+                baseTint: new Color(1.12f, 1.05f, 1.05f, 1f), emissionTint: new Color(0.56f, 0.44f, 0.44f, 1f));
+            CalibrateMatteMaterial("Assets/Resources/CTF/Mat_Mage_Robe_Blue.mat", smoothness: 0.06f, bumpScale: 0.35f, stripMetallicMap: false,
+                baseTint: new Color(1.06f, 1.12f, 1.22f, 1f), emissionTint: new Color(0.42f, 0.50f, 0.64f, 1f));
+            CalibrateMatteMaterial(matDir + "/Mat_Mage_Trousers.mat", smoothness: 0.05f, bumpScale: 0.25f, stripMetallicMap: false,
+                baseTint: Color.white, emissionTint: new Color(0.48f, 0.48f, 0.52f, 1f), clearBaseMapForUniformCloth: true);
+            CalibrateMatteMaterial(matDir + "/Mat_FPS_Hands.mat", smoothness: 0.07f, bumpScale: 0.32f, stripMetallicMap: true,
+                baseTint: new Color(1.06f, 1.04f, 1.04f, 1f), emissionTint: new Color(0.32f, 0.28f, 0.26f, 1f));
 
             // 3. Remap Mage.fbx material slots cleanly (Material_0.002 -> Mat_Mage_Robe, Material_0.001 -> Mat_Mage_Trousers, Mat_Mage_HoodVoid -> Mat_Mage_HoodVoid)
             var mageImp = AssetImporter.GetAtPath(MageFbxPath) as ModelImporter;
@@ -82,7 +87,9 @@ namespace MageArena.EditorTools
             Debug.Log("Stylized Matte Character Materials & Pitch-Black Hood Void configured!");
         }
 
-        private static void CalibrateMatteMaterial(string path, float smoothness, float bumpScale, bool stripMetallicMap)
+        private static void CalibrateMatteMaterial(
+            string path, float smoothness, float bumpScale, bool stripMetallicMap,
+            Color? baseTint = null, Color? emissionTint = null, bool clearBaseMapForUniformCloth = false)
         {
             var mat = AssetDatabase.LoadAssetAtPath<Material>(path);
             if (mat == null) return;
@@ -98,6 +105,31 @@ namespace MageArena.EditorTools
             mat.EnableKeyword("_ENVIRONMENTREFLECTIONS_OFF");
             mat.DisableKeyword("_SCREEN_SPACE_REFLECTIONS");
 
+            if (clearBaseMapForUniformCloth)
+            {
+                // Uniform dark charcoal trousers with dark boots (zero uneven white gaps or blotches!)
+                Texture2D cleanTrouserTex = EnsureCleanTrousersAndBootsTexture();
+                if (cleanTrouserTex != null)
+                {
+                    if (mat.HasProperty("_BaseMap")) mat.SetTexture("_BaseMap", cleanTrouserTex);
+                    if (mat.HasProperty("_MainTex")) mat.SetTexture("_MainTex", cleanTrouserTex);
+                }
+            }
+
+            if (baseTint.HasValue && mat.HasProperty("_BaseColor"))
+            {
+                mat.SetColor("_BaseColor", baseTint.Value);
+            }
+
+            if (emissionTint.HasValue && mat.HasProperty("_EmissionColor"))
+            {
+                Texture baseTex = mat.HasProperty("_BaseMap") ? mat.GetTexture("_BaseMap") : null;
+                if (mat.HasProperty("_EmissionMap")) mat.SetTexture("_EmissionMap", baseTex);
+                mat.SetColor("_EmissionColor", emissionTint.Value);
+                mat.EnableKeyword("_EMISSION");
+                mat.globalIlluminationFlags = MaterialGlobalIlluminationFlags.RealtimeIndirectEmission;
+            }
+
             if (stripMetallicMap)
             {
                 if (mat.HasProperty("_MetallicGlossMap")) mat.SetTexture("_MetallicGlossMap", null);
@@ -105,6 +137,35 @@ namespace MageArena.EditorTools
             }
 
             EditorUtility.SetDirty(mat);
+        }
+
+        private static Texture2D EnsureCleanTrousersAndBootsTexture()
+        {
+            const string texPath = "Assets/Models/Mage/Materials/Tex_Mage_Trousers_Uniform.png";
+            const int sz = 256;
+            var tex = new Texture2D(sz, sz, TextureFormat.RGBA32, false);
+            var px = new Color32[sz * sz];
+            // Clean uniform dark charcoal fabric on upper/mid UV + deep dark leather for boots on lower region,
+            // with zero white seams or uneven patches!
+            for (int y = 0; y < sz; y++)
+            {
+                float v = y / (float)(sz - 1);
+                // Bottom 28% darker leather for boots, rest uniform matte charcoal-slate trousers
+                bool isBootBand = v < 0.28f;
+                byte r = (byte)(isBootBand ? 28 : 54);
+                byte g = (byte)(isBootBand ? 25 : 57);
+                byte b = (byte)(isBootBand ? 24 : 66);
+                for (int x = 0; x < sz; x++)
+                {
+                    px[y * sz + x] = new Color32(r, g, b, 255);
+                }
+            }
+            tex.SetPixels32(px);
+            tex.Apply();
+            File.WriteAllBytes(texPath, tex.EncodeToPNG());
+            Object.DestroyImmediate(tex);
+            AssetDatabase.ImportAsset(texPath);
+            return AssetDatabase.LoadAssetAtPath<Texture2D>(texPath);
         }
 
         [MenuItem("MageArena/Setup Full Mage Animations (Movement + Spellcasting)")]

@@ -64,7 +64,7 @@ namespace MageArena.Audio
         {
             if (!scene.IsValid()) return;
             // Automatically stop menu/match-end music when entering an active gameplay map
-            if (scene.name != "MainMenu" && scene.name != "MainMenuScene")
+            if (scene.name != "MainMenu" && scene.name != "MainMenuScene" && scene.name != "AlchemyMenuScene")
             {
                 StopInternal();
             }
