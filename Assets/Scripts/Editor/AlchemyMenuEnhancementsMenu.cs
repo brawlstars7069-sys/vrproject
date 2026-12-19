@@ -1061,9 +1061,9 @@ namespace MageArena.EditorTools
         // =========================================================================
         private static void EnsureMultiplayerManagerInMenuScene()
         {
-            var lobbyPrefab = AssetDatabase.LoadAssetAtPath<GameObject>("Assets/Prefabs/Networking/LobbyAndMatchManager.prefab");
+            var lobbyPrefab = AssetDatabase.LoadAssetAtPath<GameObject>("Assets/Prefabs/LobbyAndMatchManager.prefab");
             var netPlayerPrefab = AssetDatabase.LoadAssetAtPath<GameObject>("Assets/Prefabs/NetworkMagePlayer.prefab");
-            var prefabsList = AssetDatabase.LoadAssetAtPath<NetworkPrefabsList>("Assets/Prefabs/Networking/DefaultNetworkPrefabs.asset");
+            var prefabsList = AssetDatabase.LoadAssetAtPath<NetworkPrefabsList>("Assets/Configs/MageNetworkPrefabs.asset");
 
             var oldNm = Object.FindAnyObjectByType<NetworkManager>();
             if (oldNm != null) Object.DestroyImmediate(oldNm.gameObject);
@@ -1074,12 +1074,19 @@ namespace MageArena.EditorTools
                 var nm = nmGo.AddComponent<NetworkManager>();
                 var utp = nmGo.AddComponent<UnityTransport>();
                 utp.SetConnectionData("127.0.0.1", 7777, "0.0.0.0");
+                utp.ConnectTimeoutMS = 1500;
+                utp.MaxConnectAttempts = 8;
+                utp.DisconnectTimeoutMS = 60000;
+                utp.HeartbeatTimeoutMS = 500;
+                utp.MaxPacketQueueSize = 512;
+                utp.MaxPayloadSize = 6144;
 
                 nm.NetworkConfig = new NetworkConfig
                 {
                     NetworkTransport = utp,
                     EnableSceneManagement = true,
                     ConnectionApproval = true,
+                    LoadSceneTimeOut = 120,
                     TickRate = 30
                 };
                 nm.NetworkConfig.Prefabs.NetworkPrefabsLists.Add(prefabsList);
@@ -1089,6 +1096,10 @@ namespace MageArena.EditorTools
                 nso.FindProperty("lobbyManagerPrefab").objectReferenceValue = lobbyPrefab;
                 nso.FindProperty("networkPlayerPrefab").objectReferenceValue = netPlayerPrefab;
                 nso.ApplyModifiedProperties();
+            }
+            else
+            {
+                Debug.LogError($"[AlchemyMenu] Failed to wire NetworkManager! lobby={lobbyPrefab}, player={netPlayerPrefab}, list={prefabsList}");
             }
 
             var menuCtrl = Object.FindAnyObjectByType<MainMenuController>();

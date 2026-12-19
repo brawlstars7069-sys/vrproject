@@ -1,8 +1,11 @@
+using Unity.Netcode;
 using UnityEngine;
 using UnityEngine.InputSystem;
 using UnityEngine.SceneManagement;
 using UnityEngine.UI;
 using MageArena.Movement;
+using MageArena.Multiplayer;
+using MageArena.World;
 
 namespace MageArena.UI
 {
@@ -23,8 +26,7 @@ namespace MageArena.UI
 
         private void Awake()
         {
-            if (movement == null) movement = FindAnyObjectByType<MageMovementController>();
-            if (movement != null) movement.AllowEscapeCursorToggle = false;
+            ResolveLocalMovement();
 
             MenuUiFactory.EnsureEventSystem();
             BuildUI();
@@ -37,8 +39,33 @@ namespace MageArena.UI
             Time.timeScale = 1f;
         }
 
+        private void ResolveLocalMovement()
+        {
+            if (NetworkManager.Singleton != null && NetworkManager.Singleton.IsListening)
+            {
+                var localObj = NetworkManager.Singleton.LocalClient?.PlayerObject;
+                if (localObj != null)
+                {
+                    movement = localObj.GetComponent<MageMovementController>();
+                    if (movement != null) movement.AllowEscapeCursorToggle = false;
+                }
+                return;
+            }
+
+            if (movement == null || !movement.gameObject.activeInHierarchy)
+            {
+                movement = FindAnyObjectByType<MageMovementController>();
+            }
+            if (movement != null) movement.AllowEscapeCursorToggle = false;
+        }
+
         private void Update()
         {
+            if (movement == null || !movement.gameObject.activeInHierarchy)
+            {
+                ResolveLocalMovement();
+            }
+
             var kb = Keyboard.current;
             if (kb != null && kb.escapeKey.wasPressedThisFrame)
             {
@@ -56,7 +83,10 @@ namespace MageArena.UI
         public void SetPaused(bool paused)
         {
             _isPaused = paused;
-            bool isMultiplayer = Unity.Netcode.NetworkManager.Singleton != null && Unity.Netcode.NetworkManager.Singleton.IsListening;
+            ResolveLocalMovement();
+            bool isMultiplayer = NetworkManager.Singleton != null && NetworkManager.Singleton.IsListening;
+            bool isMatchOver = (LobbyAndMatchManager.Instance != null && LobbyAndMatchManager.Instance.Phase.Value == MatchPhase.MatchOver)
+                || (ClubKothZone.Instance != null && ClubKothZone.Instance.IsSoloMatchOver);
             Time.timeScale = (paused && !isMultiplayer) ? 0f : 1f;
 
             if (_backdrop != null) _backdrop.SetActive(paused);
@@ -66,12 +96,14 @@ namespace MageArena.UI
             if (movement != null)
             {
                 movement.AllowEscapeCursorToggle = false;
-                movement.SetCursorLocked(!paused);
+                bool keepCursorFree = paused || movement.IsDjing || isMatchOver;
+                movement.SetCursorLocked(!keepCursorFree);
             }
             else
             {
-                Cursor.lockState = paused ? CursorLockMode.None : CursorLockMode.Locked;
-                Cursor.visible = paused;
+                bool keepCursorFree = paused || isMatchOver;
+                Cursor.lockState = keepCursorFree ? CursorLockMode.None : CursorLockMode.Locked;
+                Cursor.visible = keepCursorFree;
             }
         }
 

@@ -5,6 +5,8 @@ using UnityEngine.InputSystem;
 using UnityEngine.UI;
 using MageArena.Audio;
 using MageArena.Multiplayer;
+using MageArena.World;
+using UnityEngine.SceneManagement;
 
 namespace MageArena.UI
 {
@@ -32,6 +34,7 @@ namespace MageArena.UI
         private Text _ctfAnnouncementText;
 
         private RectTransform _scoreboardPanel;
+        private Text _headerScoreText;
         private readonly List<ScoreRow> _scoreRows = new List<ScoreRow>();
 
         private GameObject _matchOverRoot;
@@ -41,12 +44,14 @@ namespace MageArena.UI
         private readonly List<NetworkPlayerData> _sortedBuffer = new List<NetworkPlayerData>(8);
         private float _refreshTimer;
         private bool _isNetworkSession;
+        private bool _soloMatchOverShown;
 
         private struct ScoreRow
         {
             public GameObject Root;
             public Image Bg;
             public Text NameText;
+            public Text ScoreText;
             public Text KillsText;
             public Text DeathsText;
             public Text AssistsText;
@@ -57,7 +62,8 @@ namespace MageArena.UI
         {
             _isNetworkSession = NetworkManager.Singleton != null && NetworkManager.Singleton.IsListening;
             bool hasCtf = FindAnyObjectByType<CtfFlagManager>() != null;
-            if (!_isNetworkSession && !hasCtf)
+            bool hasKoth = FindAnyObjectByType<ClubKothZone>() != null;
+            if (!_isNetworkSession && !hasCtf && !hasKoth)
             {
                 enabled = false;
                 return;
@@ -70,6 +76,7 @@ namespace MageArena.UI
         private void Update()
         {
             var ctf = CtfFlagManager.Instance;
+            var koth = ClubKothZone.Instance;
             UpdateCtfPromptsAndAnnouncements(ctf);
 
             var lobby = LobbyAndMatchManager.Instance;
@@ -86,13 +93,23 @@ namespace MageArena.UI
                     {
                         _leaderText.text = $"Красный: {FormatFlagState(ctf.RedState)}   |   Синий: {FormatFlagState(ctf.BlueState)}   |   [F] Флаг";
                     }
+                    return;
+                }
+
+                // Solo King of the Hill HUD mode ("Хижина Кобейна")
+                if (koth != null)
+                {
+                    UpdateSoloKothUi(koth);
                 }
                 return;
             }
 
             bool isCtf = lobby.GameMode.Value == GameModeType.CaptureTheFlag;
+            bool isKoth = lobby.GameMode.Value == GameModeType.KingOfTheHill;
             bool isMatchOver = lobby.Phase.Value == MatchPhase.MatchOver;
             bool tabHeld = Keyboard.current != null && Keyboard.current.tabKey.isPressed;
+
+            SetScoreColumnVisible(isKoth);
 
             if (_scoreboardPanel != null)
             {
@@ -103,7 +120,9 @@ namespace MageArena.UI
             {
                 _sbTitleText.text = isCtf
                     ? $"ЗАХВАТ ФЛАГА  —  КРАСНЫЕ {lobby.RedScore.Value} : {lobby.BlueScore.Value} СИНИЕ"
-                    : "ТАБЛИЦА ИГРОКОВ  —  КАЖДЫЙ САМ ЗА СЕБЯ";
+                    : (isKoth
+                        ? "ЦАРЬ ГОРЫ  —  ХИЖИНА КОБЕЙНА"
+                        : "ТАБЛИЦА ИГРОКОВ  —  КАЖДЫЙ САМ ЗА СЕБЯ");
             }
 
             if (_matchOverRoot != null && _matchOverRoot.activeSelf != isMatchOver)
@@ -116,7 +135,9 @@ namespace MageArena.UI
                     _winnerText.text = $"ПОБЕДИТЕЛЬ: {lobby.WinnerName.Value}";
                     _matchOverSubText.text = isCtf
                         ? $"Матч завершён  |  Счёт: Красные {lobby.RedScore.Value} : {lobby.BlueScore.Value} Синие (до {lobby.KillLimit.Value})"
-                        : $"Матч завершён  |  Лимит убийств: {lobby.KillLimit.Value}";
+                        : (isKoth
+                            ? "Матч завершён  |  Хижина Кобейна — Царь горы"
+                            : $"Матч завершён  |  Лимит убийств: {lobby.KillLimit.Value}");
                     GameMusicPlayer.PlayMatchOverMusic();
                 }
             }
@@ -145,7 +166,73 @@ namespace MageArena.UI
             if (_refreshTimer >= 0.25f || tabHeld || isMatchOver)
             {
                 _refreshTimer = 0f;
-                RefreshScoreboard(lobby, isCtf);
+                RefreshScoreboard(lobby, isCtf, isKoth, koth);
+            }
+        }
+
+        private void UpdateSoloKothUi(ClubKothZone koth)
+        {
+            SetScoreColumnVisible(true);
+            float rem = Mathf.Max(0f, koth.SoloTimeRemaining);
+            int mins = Mathf.FloorToInt(rem / 60f);
+            int secs = Mathf.FloorToInt(rem % 60f);
+            float rate = koth.GetLocalPlayerCurrentRate();
+            string zoneTag = FormatKothRateBadge(rate);
+
+            if (_timerText != null) _timerText.text = $"{mins:00}:{secs:00}";
+            if (_leaderText != null)
+            {
+                _leaderText.text = $"Очки: {koth.SoloScore}   |   {zoneTag}   |   [TAB] Счёт";
+            }
+
+            bool isOver = koth.IsSoloMatchOver;
+            bool tabHeld = Keyboard.current != null && Keyboard.current.tabKey.isPressed;
+            if (_scoreboardPanel != null) _scoreboardPanel.gameObject.SetActive(tabHeld || isOver);
+            if (_sbTitleText != null) _sbTitleText.text = "ЦАРЬ ГОРЫ  —  ХИЖИНА КОБЕЙНА";
+
+            if (_scoreRows.Count > 0)
+            {
+                var row = _scoreRows[0];
+                row.Root.SetActive(true);
+                row.Bg.color = new Color(0.24f, 0.17f, 0.12f, 0.88f);
+                string djTag = ClubAudioSystem.Instance != null && ClubAudioSystem.Instance.IsLocalPlayerActiveDj() ? "[DJ] " : "";
+                row.NameText.text = $"{djTag}{GameSettings.PlayerName}";
+                if (row.ScoreText != null) row.ScoreText.text = koth.SoloScore.ToString();
+                row.KillsText.text = "0";
+                row.DeathsText.text = "0";
+                row.AssistsText.text = "0";
+                row.PingText.text = "СОЛО";
+                row.PingText.color = MenuUiFactory.AccentGold;
+                for (int i = 1; i < _scoreRows.Count; i++) _scoreRows[i].Root.SetActive(false);
+            }
+
+            if (isOver && !_soloMatchOverShown)
+            {
+                _soloMatchOverShown = true;
+                if (_matchOverRoot != null) _matchOverRoot.SetActive(true);
+                Cursor.lockState = CursorLockMode.None;
+                Cursor.visible = true;
+                if (_winnerText != null) _winnerText.text = $"ИТОГ: {koth.SoloScore} ОЧКОВ";
+                if (_matchOverSubText != null) _matchOverSubText.text = "Матч завершён  |  Хижина Кобейна — Царь горы";
+                GameMusicPlayer.PlayMatchOverMusic();
+            }
+        }
+
+        private static string FormatKothRateBadge(float rate)
+        {
+            if (rate >= 1.9f) return "ЗА ПУЛЬТОМ (+2/с)";
+            if (rate >= 0.9f) return "В КЛУБЕ (+1/с)";
+            return "Вне клуба";
+        }
+
+        private void SetScoreColumnVisible(bool visible)
+        {
+            if (_headerScoreText != null && _headerScoreText.gameObject.activeSelf != visible)
+                _headerScoreText.gameObject.SetActive(visible);
+            for (int i = 0; i < _scoreRows.Count; i++)
+            {
+                if (_scoreRows[i].ScoreText != null && _scoreRows[i].ScoreText.gameObject.activeSelf != visible)
+                    _scoreRows[i].ScoreText.gameObject.SetActive(visible);
             }
         }
 
@@ -196,7 +283,7 @@ namespace MageArena.UI
             }
         }
 
-        private void RefreshScoreboard(LobbyAndMatchManager lobby, bool isCtf)
+        private void RefreshScoreboard(LobbyAndMatchManager lobby, bool isCtf, bool isKoth, ClubKothZone koth)
         {
             if (lobby.Players == null) return;
             _sortedBuffer.Clear();
@@ -206,6 +293,10 @@ namespace MageArena.UI
             }
             _sortedBuffer.Sort((a, b) =>
             {
+                if (isKoth)
+                {
+                    return ClubKothZone.CompareKothRank(a, b);
+                }
                 if (isCtf)
                 {
                     int t = ((byte)a.Team).CompareTo((byte)b.Team);
@@ -218,13 +309,23 @@ namespace MageArena.UI
                 return b.Assists.CompareTo(a.Assists);
             });
 
-            if (!isCtf && _leaderText != null && _sortedBuffer.Count > 0)
+            ulong localId = NetworkManager.Singleton != null ? NetworkManager.Singleton.LocalClientId : ulong.MaxValue;
+            ulong djId = ClubAudioSystem.Instance != null ? ClubAudioSystem.Instance.ActiveDjClientId : ulong.MaxValue;
+
+            if (isKoth && _leaderText != null && _sortedBuffer.Count > 0)
+            {
+                var top = _sortedBuffer[0];
+                int localScore = 0;
+                if (lobby.TryGetPlayer(localId, out var lpd)) localScore = lpd.Score;
+                string zoneTag = koth != null ? FormatKothRateBadge(koth.GetLocalPlayerCurrentRate()) : "";
+                _leaderText.text = $"Лидер: {top.PlayerName} ({top.Score})  |  Вы: {localScore}  |  {zoneTag}  |  [TAB]";
+            }
+            else if (!isCtf && _leaderText != null && _sortedBuffer.Count > 0)
             {
                 var top = _sortedBuffer[0];
                 _leaderText.text = $"Лидер: {top.PlayerName} ({top.Kills} / {lobby.KillLimit.Value})   |   [TAB] Счёт";
             }
 
-            ulong localId = NetworkManager.Singleton != null ? NetworkManager.Singleton.LocalClientId : ulong.MaxValue;
             for (int i = 0; i < _scoreRows.Count; i++)
             {
                 if (i < _sortedBuffer.Count)
@@ -239,6 +340,12 @@ namespace MageArena.UI
                             ? (isLocal ? new Color(0.15f, 0.30f, 0.56f, 0.90f) : new Color(0.10f, 0.20f, 0.38f, 0.78f))
                             : (isLocal ? new Color(0.50f, 0.15f, 0.17f, 0.90f) : new Color(0.34f, 0.11f, 0.13f, 0.78f));
                     }
+                    else if (isKoth)
+                    {
+                        _scoreRows[i].Bg.color = isLocal
+                            ? new Color(0.28f, 0.19f, 0.12f, 0.90f)
+                            : new Color(0.10f, 0.08f, 0.10f, 0.78f);
+                    }
                     else
                     {
                         _scoreRows[i].Bg.color = isLocal
@@ -247,8 +354,10 @@ namespace MageArena.UI
                     }
 
                     string teamTag = isCtf ? (p.Team == TeamId.Blue ? "[СИНИЕ] " : "[КРАСНЫЕ] ") : "";
+                    string djTag = (isKoth && p.ClientId == djId) ? "[DJ] " : "";
                     string hostTag = p.IsHost ? " [ХОСТ]" : "";
-                    _scoreRows[i].NameText.text = $"{teamTag}{p.PlayerName}{hostTag}";
+                    _scoreRows[i].NameText.text = $"{teamTag}{djTag}{p.PlayerName}{hostTag}";
+                    if (_scoreRows[i].ScoreText != null) _scoreRows[i].ScoreText.text = p.Score.ToString();
                     _scoreRows[i].KillsText.text = p.Kills.ToString();
                     _scoreRows[i].DeathsText.text = p.Deaths.ToString();
                     _scoreRows[i].AssistsText.text = p.Assists.ToString();
@@ -368,7 +477,15 @@ namespace MageArena.UI
             exitBtn.onClick.AddListener(() =>
             {
                 GameMusicPlayer.StopMusic();
-                NetworkGameManager.Instance?.LeaveSessionAndReturnToMenu();
+                if (NetworkGameManager.Instance != null && NetworkGameManager.Instance.IsInMultiplayerSession)
+                {
+                    NetworkGameManager.Instance.LeaveSessionAndReturnToMenu();
+                }
+                else
+                {
+                    Time.timeScale = 1f;
+                    SceneManager.LoadScene("AlchemyMenuScene");
+                }
             });
             _matchOverRoot.SetActive(false);
 
@@ -377,7 +494,7 @@ namespace MageArena.UI
             _scoreboardPanel.anchorMin = new Vector2(0.5f, 0.5f);
             _scoreboardPanel.anchorMax = new Vector2(0.5f, 0.5f);
             _scoreboardPanel.pivot = new Vector2(0.5f, 0.5f);
-            _scoreboardPanel.sizeDelta = new Vector2(760f, 395f);
+            _scoreboardPanel.sizeDelta = new Vector2(810f, 395f);
 
             var sbVlg = _scoreboardPanel.gameObject.AddComponent<VerticalLayoutGroup>();
             sbVlg.padding = new RectOffset(24, 24, 18, 18);
@@ -391,8 +508,10 @@ namespace MageArena.UI
 
             // Header row
             CreateScoreboardRowLayout(_scoreboardPanel, "Header", new Color(0.10f, 0.14f, 0.22f, 0.90f), 34f,
-                out var hName, out var hK, out var hD, out var hA, out var hPing);
+                out var hName, out _headerScoreText, out var hK, out var hD, out var hA, out var hPing);
             hName.text = "НИКНЕЙМ"; hName.color = MenuUiFactory.TextMuted;
+            _headerScoreText.text = "ОЧКИ"; _headerScoreText.color = new Color(1.0f, 0.84f, 0.34f, 1f);
+            _headerScoreText.gameObject.SetActive(false);
             hK.text = "K"; hK.color = MenuUiFactory.AccentGold;
             hD.text = "D"; hD.color = new Color(1f, 0.55f, 0.52f, 1f);
             hA.text = "A"; hA.color = MenuUiFactory.AccentArcane;
@@ -402,13 +521,15 @@ namespace MageArena.UI
             for (int i = 0; i < 6; i++)
             {
                 var rowGo = CreateScoreboardRowLayout(_scoreboardPanel, $"Row_{i}", new Color(0.08f, 0.11f, 0.17f, 0.72f), 40f,
-                    out var nTxt, out var kTxt, out var dTxt, out var aTxt, out var pTxt);
+                    out var nTxt, out var sTxt, out var kTxt, out var dTxt, out var aTxt, out var pTxt);
+                sTxt.gameObject.SetActive(false);
                 rowGo.SetActive(false);
                 _scoreRows.Add(new ScoreRow
                 {
                     Root = rowGo,
                     Bg = rowGo.GetComponent<Image>(),
                     NameText = nTxt,
+                    ScoreText = sTxt,
                     KillsText = kTxt,
                     DeathsText = dTxt,
                     AssistsText = aTxt,
@@ -421,7 +542,7 @@ namespace MageArena.UI
 
         private static GameObject CreateScoreboardRowLayout(
             Transform parent, string name, Color bgColor, float height,
-            out Text nameTxt, out Text kTxt, out Text dTxt, out Text aTxt, out Text pingTxt)
+            out Text nameTxt, out Text scoreTxt, out Text kTxt, out Text dTxt, out Text aTxt, out Text pingTxt)
         {
             var panel = MenuUiFactory.CreatePanel(parent, name, bgColor, false);
             panel.sizeDelta = new Vector2(0f, height);
@@ -435,17 +556,20 @@ namespace MageArena.UI
             nameTxt = MenuUiFactory.CreateText(panel, "Name", "", 18, MenuUiFactory.TextPrimary, TextAnchor.MiddleLeft, FontStyle.Bold);
             nameTxt.gameObject.AddComponent<LayoutElement>().flexibleWidth = 1f;
 
+            scoreTxt = MenuUiFactory.CreateText(panel, "Score", "0", 19, new Color(1.0f, 0.86f, 0.36f, 1f), TextAnchor.MiddleCenter, FontStyle.Bold);
+            scoreTxt.gameObject.AddComponent<LayoutElement>().preferredWidth = 82f;
+
             kTxt = MenuUiFactory.CreateText(panel, "K", "0", 18, MenuUiFactory.TextPrimary, TextAnchor.MiddleCenter, FontStyle.Bold);
-            kTxt.gameObject.AddComponent<LayoutElement>().preferredWidth = 65f;
+            kTxt.gameObject.AddComponent<LayoutElement>().preferredWidth = 60f;
 
             dTxt = MenuUiFactory.CreateText(panel, "D", "0", 18, MenuUiFactory.TextPrimary, TextAnchor.MiddleCenter, FontStyle.Bold);
-            dTxt.gameObject.AddComponent<LayoutElement>().preferredWidth = 65f;
+            dTxt.gameObject.AddComponent<LayoutElement>().preferredWidth = 60f;
 
             aTxt = MenuUiFactory.CreateText(panel, "A", "0", 18, MenuUiFactory.TextPrimary, TextAnchor.MiddleCenter, FontStyle.Bold);
-            aTxt.gameObject.AddComponent<LayoutElement>().preferredWidth = 65f;
+            aTxt.gameObject.AddComponent<LayoutElement>().preferredWidth = 60f;
 
             pingTxt = MenuUiFactory.CreateText(panel, "Ping", "0 ms", 17, MenuUiFactory.TextPrimary, TextAnchor.MiddleRight, FontStyle.Bold);
-            pingTxt.gameObject.AddComponent<LayoutElement>().preferredWidth = 95f;
+            pingTxt.gameObject.AddComponent<LayoutElement>().preferredWidth = 90f;
 
             return panel.gameObject;
         }

@@ -222,7 +222,7 @@ namespace MageArena.UI
             _mapSelectPanel.anchorMax = new Vector2(0f, 0.5f);
             _mapSelectPanel.pivot = new Vector2(0f, 0.5f);
             _mapSelectPanel.anchoredPosition = new Vector2(115f, 0f);
-            _mapSelectPanel.sizeDelta = new Vector2(450f, 360f);
+            _mapSelectPanel.sizeDelta = new Vector2(450f, 430f);
 
             var mVlg = _mapSelectPanel.gameObject.AddComponent<VerticalLayoutGroup>();
             mVlg.padding = new RectOffset(28, 28, 24, 24);
@@ -237,6 +237,9 @@ namespace MageArena.UI
 
             var map1Btn = MenuUiFactory.CreateMenuButton(_mapSelectPanel, "Map_FortressBtn", "Цитадель в горах", interactable: true, primaryAccent: true, badge: "FFA");
             map1Btn.onClick.AddListener(() => LoadSoloMap("NordicFortressScene"));
+
+            var mapClubBtn = MenuUiFactory.CreateMenuButton(_mapSelectPanel, "Map_NightClubBtn", "Хижина Кобейна", interactable: true, primaryAccent: false, badge: "KotH");
+            mapClubBtn.onClick.AddListener(() => LoadSoloMap("NightClubArenaScene"));
 
             var map2Btn = MenuUiFactory.CreateMenuButton(_mapSelectPanel, "Map_CtfBtn", "Захват флага", interactable: true, primaryAccent: false, badge: "CTF");
             map2Btn.onClick.AddListener(() => LoadSoloMap("CTF"));

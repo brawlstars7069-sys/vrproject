@@ -220,6 +220,8 @@ namespace MageArena.EditorTools
                         && !anim.gameObject.name.Contains("FPSArms"))
                     {
                         anim.runtimeAnimatorController = ctrl;
+                        anim.cullingMode = AnimatorCullingMode.AlwaysAnimate;
+                        anim.applyRootMotion = false;
                         EditorUtility.SetDirty(anim);
                     }
                 }
@@ -228,6 +230,7 @@ namespace MageArena.EditorTools
             foreach (var r in root.GetComponentsInChildren<SkinnedMeshRenderer>(true))
             {
                 string n = r.gameObject.name;
+                r.updateWhenOffscreen = true;
                 if (n.Contains("Mage robe") && robeMat != null && hoodMat != null)
                 {
                     r.sharedMaterials = new[] { robeMat, hoodMat };

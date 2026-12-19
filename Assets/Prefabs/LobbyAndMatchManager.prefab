@@ -78,5 +78,6 @@ MonoBehaviour:
   m_EditorClassIdentifier: MageArena.Runtime::MageArena.Multiplayer.LobbyAndMatchManager
   ShowTopMostFoldoutHeaderGroup: 1
   arenaSceneName: NordicFortressScene
+  nightClubSceneName: NightClubArenaScene
   ctfSceneName: CTF
   networkPlayerPrefab: {fileID: 704651276784899528, guid: 1b04591fdb6492b43b03dad536097fb1, type: 3}

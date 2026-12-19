@@ -289,10 +289,14 @@ namespace MageArena.Visuals
             float t = Time.time;
 
             // Gentle, heavy velocity drag only when actually moving fast (walk/sprint/slide)
+            // Works for BOTH Local Owner and Remote Proxies via visualSync.CurrentHorizontalSpeed!
             Vector3 playerVelDrag = Vector3.zero;
-            if (movement != null && movement.HorizontalSpeed > 1.2f)
+            float horizSpeed = visualSync != null
+                ? visualSync.CurrentHorizontalSpeed
+                : (movement != null ? movement.HorizontalSpeed : 0f);
+            if (horizSpeed > 1.2f)
             {
-                float speedFactor = Mathf.Clamp(movement.HorizontalSpeed, 0f, 15f);
+                float speedFactor = Mathf.Clamp(horizSpeed, 0f, 15f);
                 playerVelDrag = -transform.forward * (speedFactor * skirtRunDrag);
             }
 

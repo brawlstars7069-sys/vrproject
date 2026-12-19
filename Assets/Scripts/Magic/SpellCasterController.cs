@@ -20,6 +20,8 @@ namespace MageArena.Magic
         private readonly SpellChargeSystem _charges = new SpellChargeSystem();
         private CombatMode _currentMode = CombatMode.Melee;
         private float _meleeCooldownTimer;
+        private int _meleeComboStep;
+        private float _meleeComboResetTimer;
 
         // Channeled 13 (Steam) state (local + networked remote)
         private bool _isChannelingSteam;
@@ -33,18 +35,25 @@ namespace MageArena.Magic
         private GameObject _steamVisualCone;
         private AudioSource _steamLoopAudio;
 
+        // Telekinesis (113) controller
+        private TelekinesisController _telekinesis;
+        private SpellDefinition _activeTelekinesisSpell;
+
         public CombatMode CurrentMode => _currentMode;
         public ElementalComboBuffer ComboBuffer => _comboBuffer;
         public SpellChargeSystem Charges => _charges;
         public SpellDatabase Database => spellDatabase;
         public CombatTarget SelfTarget => selfTarget;
+        public TelekinesisController Telekinesis => _telekinesis;
         public bool IsChannelingSteam => _isChannelingSteam;
+        public bool IsHoldingTelekinesis => _telekinesis != null && _telekinesis.IsHolding;
         public bool IsCarryingFlag { get; set; }
+        public bool IsDjing { get; set; }
 
         public event Action<ElementType> OnElementAdded;
         public event Action<SpellDefinition, bool> OnSpellCast;
         public event Action<string, bool, Vector3, Vector3> OnNetworkSpellCast;
-        public event Action<Vector3, Vector3> OnNetworkMeleeAttack;
+        public event Action<Vector3, Vector3, byte> OnNetworkMeleeAttack;
         public event Action<bool, Vector3, Vector3> OnNetworkSteamChannelChanged;
         public event Action OnMeleeAttack;
         public event Action OnComboCleared;
@@ -52,7 +61,8 @@ namespace MageArena.Magic
         public bool AcceptLocalInput { get; set; } = true;
         public bool IsCombatBlocked =>
             IsCarryingFlag ||
-            (movement != null && (movement.IsMantling || movement.IsStunned)) ||
+            IsDjing ||
+            (movement != null && (movement.IsMantling || movement.IsStunned || movement.IsTelekinesisSelfLevitating || movement.IsMatchCountdownLocked || movement.IsDjing)) ||
             (selfTarget != null && selfTarget.Model != null && selfTarget.Model.IsStunned);
 
         public void ResetCharges()
@@ -82,6 +92,10 @@ namespace MageArena.Magic
             {
                 SpellVfxHelper.SetParticleMaterial(spellDatabase.matrixConfig.softParticleMaterial);
             }
+
+            _telekinesis = GetComponent<TelekinesisController>();
+            if (_telekinesis == null) _telekinesis = gameObject.AddComponent<TelekinesisController>();
+            _telekinesis.Initialize(this, movement, selfTarget, visualSync);
         }
 
         private void OnDestroy()
@@ -101,6 +115,11 @@ namespace MageArena.Magic
             {
                 _meleeCooldownTimer -= Time.deltaTime;
             }
+            if (_meleeComboResetTimer > 0f)
+            {
+                _meleeComboResetTimer -= Time.deltaTime;
+                if (_meleeComboResetTimer <= 0f) _meleeComboStep = 0;
+            }
 
             // Drive remote networked Steam 13 VFX/SFX (and Server-authoritative damage ticks for non-host casters!)
             if (_isRemoteSteamActive)
@@ -108,16 +127,30 @@ namespace MageArena.Magic
                 UpdateRemoteSteamChannel(Time.deltaTime);
             }
 
-            if (!AcceptLocalInput) return;
+            if (!AcceptLocalInput)
+            {
+                if (_isChannelingSteam) StopSteamChannel(true);
+                if (_telekinesis != null)
+                {
+                    if (_telekinesis.IsHolding) { _telekinesis.ForceDropWithoutLaunch(); _comboBuffer.Clear(); }
+                    _telekinesis.TickAimHighlight(false);
+                }
+                return;
+            }
 
             var kb = Keyboard.current;
             var mouse = Mouse.current;
             if (kb == null || mouse == null) return;
 
-            // Block casting & melee attacks during Mantle or Stun
+            // Block casting & melee attacks during Mantle, Stun, 113 RMB Self-Levitation, or Match Countdown
             if (IsCombatBlocked)
             {
                 if (_isChannelingSteam) StopSteamChannel(true);
+                if (_telekinesis != null)
+                {
+                    if (_telekinesis.IsHolding) { _telekinesis.ForceDropWithoutLaunch(); _comboBuffer.Clear(); }
+                    _telekinesis.TickAimHighlight(false);
+                }
                 return;
             }
 
@@ -125,6 +158,11 @@ namespace MageArena.Magic
             if (movement != null && !movement.IsCursorLocked)
             {
                 if (_isChannelingSteam) StopSteamChannel(true);
+                if (_telekinesis != null)
+                {
+                    if (_telekinesis.IsHolding) { _telekinesis.ForceDropWithoutLaunch(); _comboBuffer.Clear(); }
+                    _telekinesis.TickAimHighlight(false);
+                }
                 return;
             }
 
@@ -132,6 +170,11 @@ namespace MageArena.Magic
             if (kb.qKey.wasPressedThisFrame)
             {
                 StopSteamChannel(true);
+                if (_telekinesis != null && _telekinesis.IsHolding)
+                {
+                    _telekinesis.ForceDropWithoutLaunch();
+                    _comboBuffer.Clear();
+                }
                 _currentMode = _currentMode == CombatMode.Magic ? CombatMode.Melee : CombatMode.Magic;
             }
 
@@ -139,15 +182,29 @@ namespace MageArena.Magic
             if (kb.rKey.wasPressedThisFrame && _currentMode == CombatMode.Magic)
             {
                 StopSteamChannel(false);
+                if (_telekinesis != null && _telekinesis.IsHolding) _telekinesis.ForceDropWithoutLaunch();
                 _comboBuffer.Clear();
                 OnComboCleared?.Invoke();
             }
 
             if (_currentMode == CombatMode.Melee)
             {
+                if (_telekinesis != null) _telekinesis.TickAimHighlight(false);
                 if (mouse.leftButton.wasPressedThisFrame && _meleeCooldownTimer <= 0f)
                 {
                     PerformMeleePunch();
+                }
+                return;
+            }
+
+            // Active Telekinesis (113) hold while holding LMB (press RMB to slam held prop/corpse straight into self!)
+            if (_telekinesis != null && _telekinesis.IsHolding)
+            {
+                _telekinesis.TickActiveHold(Time.deltaTime, mouse.leftButton.isPressed, mouse.rightButton.wasPressedThisFrame, _activeTelekinesisSpell);
+                if (!_telekinesis.IsHolding)
+                {
+                    _activeTelekinesisSpell = null;
+                    _comboBuffer.Clear();
                 }
                 return;
             }
@@ -158,6 +215,14 @@ namespace MageArena.Magic
                 if (kb.digit1Key.wasPressedThisFrame) { _comboBuffer.AddElement(ElementType.Water); OnElementAdded?.Invoke(ElementType.Water); }
                 if (kb.digit2Key.wasPressedThisFrame) { _comboBuffer.AddElement(ElementType.Storm); OnElementAdded?.Invoke(ElementType.Storm); }
                 if (kb.digit3Key.wasPressedThisFrame) { _comboBuffer.AddElement(ElementType.Flame); OnElementAdded?.Invoke(ElementType.Flame); }
+            }
+
+            // Update glowing magical outline on nearest LOS target within 15m when combo 113 is prepared!
+            var preparedNow = CurrentPreparedSpell;
+            bool is113Prepared = preparedNow != null && (preparedNow.comboCode == "113" || preparedNow.lmbBehavior == SpellLmbBehavior.BoilingWater);
+            if (_telekinesis != null)
+            {
+                _telekinesis.TickAimHighlight(is113Prepared && !_isChannelingSteam);
             }
 
             // Active channeled Steam (13) while holding LMB
@@ -174,14 +239,33 @@ namespace MageArena.Magic
                 return;
             }
 
-            // LMB — Attack / Targeted Heal cast (consumes 1 spell charge!)
+            // LMB — Attack / Targeted Heal / Telekinesis Grab (consumes 1 spell charge!)
             if (mouse.leftButton.wasPressedThisFrame && _comboBuffer.HasCombo)
             {
                 var spell = CurrentPreparedSpell;
                 if (spell != null)
                 {
                     int elementCount = Mathf.Clamp(_comboBuffer.Count, 1, 3);
-                    if (!_charges.TryConsumeCharge(elementCount))
+                    if (spell.comboCode == "113" || spell.lmbBehavior == SpellLmbBehavior.BoilingWater)
+                    {
+                        if (_charges.AvailableCharges <= 0)
+                        {
+                            OnOutOfCharges?.Invoke();
+                        }
+                        else if (_telekinesis != null && _telekinesis.TryHandleLmbPressed(spell))
+                        {
+                            _charges.TryConsumeCharge(elementCount);
+                            _activeTelekinesisSpell = spell;
+                            MageArena.World.RavenFlockManager.Instance?.AlertArea(transform.position, 14f);
+                            // If Counter-Break (not holding), clear combo immediately; if holding, clears on release
+                            if (!_telekinesis.IsHolding)
+                            {
+                                _activeTelekinesisSpell = null;
+                                _comboBuffer.Clear();
+                            }
+                        }
+                    }
+                    else if (!_charges.TryConsumeCharge(elementCount))
                     {
                         OnOutOfCharges?.Invoke();
                     }
@@ -204,7 +288,7 @@ namespace MageArena.Magic
                     }
                 }
             }
-            // RMB — Self cast (consumes 1 spell charge!)
+            // RMB — Self cast / Telekinesis Self-Levitation / Counter-Break (consumes 1 spell charge!)
             else if (mouse.rightButton.wasPressedThisFrame && _comboBuffer.HasCombo)
             {
                 var spell = CurrentPreparedSpell;
@@ -214,6 +298,12 @@ namespace MageArena.Magic
                     if (!_charges.TryConsumeCharge(elementCount))
                     {
                         OnOutOfCharges?.Invoke();
+                    }
+                    else if (spell.comboCode == "113" || spell.rmbBehavior == SpellRmbBehavior.SelfGeyserLaunch)
+                    {
+                        if (_telekinesis != null) _telekinesis.TryHandleRmbPressed(spell);
+                        MageArena.World.RavenFlockManager.Instance?.AlertArea(transform.position, 12f);
+                        _comboBuffer.Clear();
                     }
                     else
                     {
@@ -230,30 +320,33 @@ namespace MageArena.Magic
         private void PerformMeleePunch()
         {
             var cfg = spellDatabase != null ? spellDatabase.matrixConfig : null;
-            float dmg = cfg != null ? cfg.meleeDamage : 20f;
             float range = cfg != null ? cfg.meleeRange : 2.4f;
             float cd = cfg != null ? cfg.meleeCooldown : 0.45f;
             _meleeCooldownTimer = cd;
 
+            byte combo = (byte)(_meleeComboStep % 4);
+            _meleeComboStep = (_meleeComboStep + 1) % 4;
+            _meleeComboResetTimer = 1.35f;
+
             Vector3 origin = GetMuzzleOrigin();
             Vector3 dir = GetAimDirectionFromMuzzle(origin, range + 4f);
-            OnNetworkMeleeAttack?.Invoke(origin, dir);
-            ExecuteMeleeInternal(origin, dir, isLocal: true);
+            OnNetworkMeleeAttack?.Invoke(origin, dir, combo);
+            ExecuteMeleeInternal(origin, dir, isLocal: true, comboStep: combo);
         }
 
-        public void ExecuteRemoteMelee(Vector3 origin, Vector3 dir)
+        public void ExecuteRemoteMelee(Vector3 origin, Vector3 dir, byte comboStep = 0)
         {
-            ExecuteMeleeInternal(origin, dir, isLocal: false);
+            ExecuteMeleeInternal(origin, dir, isLocal: false, comboStep: comboStep);
         }
 
-        private void ExecuteMeleeInternal(Vector3 origin, Vector3 dir, bool isLocal)
+        private void ExecuteMeleeInternal(Vector3 origin, Vector3 dir, bool isLocal, byte comboStep)
         {
             var cfg = spellDatabase != null ? spellDatabase.matrixConfig : null;
             float dmg = cfg != null ? cfg.meleeDamage : 20f;
             float range = cfg != null ? cfg.meleeRange : 2.4f;
 
-            if (isLocal && movement != null) movement.ApplyAimKick(-1.2f, 0.8f);
-            if (visualSync != null) visualSync.TriggerMelee();
+            if (isLocal && movement != null) movement.ApplyAimKick(-1.2f, comboStep % 2 == 0 ? 0.8f : -0.8f);
+            if (visualSync != null) visualSync.TriggerMelee(comboStep);
             if (isLocal) OnMeleeAttack?.Invoke();
             if (cfg != null && cfg.meleeSwingSfx != null)
             {
@@ -277,6 +370,15 @@ namespace MageArena.Magic
                 }
                 else
                 {
+                    var prop = hit.collider.GetComponentInParent<MageArena.World.PhysicalProp>();
+                    if (prop != null)
+                    {
+                        prop.ApplyMeleePunch(hit.point, dir);
+                        if (cfg != null && cfg.meleeHitSfx != null)
+                        {
+                            SpellAudioPlayer.PlayAt(cfg.meleeHitSfx, hit.point, cfg.meleeSfxVolume * 0.85f);
+                        }
+                    }
                     SpawnMeleeHitVfx(hit.point, hit.normal, isTarget: false, Color.gray, cfg);
                 }
                 MageArena.Visuals.MageRagdollCorpse.ApplyDirectionalImpulseToCorpses(hit.point, 1.6f, dir.normalized * 14f + Vector3.up * 6.5f, 12f);
@@ -487,6 +589,7 @@ namespace MageArena.Magic
                         t.ApplyAimKick();
                     }
                     MageArena.Visuals.MageRagdollCorpse.ApplyAreaImpulseToCorpses(strikePoint, spell.lmbRadius + 1.5f, 16f, 22f, 20f);
+                    MageArena.World.PhysicalProp.ApplyAreaImpulse(strikePoint, spell.lmbRadius + 1.8f, 210f, 150f, 24f);
                     break;
 
                 case SpellLmbBehavior.FireTornado: // 223
@@ -553,6 +656,7 @@ namespace MageArena.Magic
                         }
                     }
                     MageArena.Visuals.MageRagdollCorpse.ApplyAreaImpulseToCorpses(blastEnd, spell.lmbRadius + 1.8f, 22f, 16f, 20f);
+                    MageArena.World.PhysicalProp.ApplyAreaImpulse(blastEnd, spell.lmbRadius + 2.0f, 260f, 165f, 25f);
                     SpellVfxHelper.SpawnBeamJet(origin, blastEnd, spell.primaryColor, new Color(1f, 0.92f, 0.55f), 0.22f, 0.26f, cfg);
                     SpellVfxHelper.SpawnPrefabOrBurst(spell.lmbHitVfxPrefab, blastEnd, spell.primaryColor, spell.lmbRadius, 0.55f, cfg);
                     break;
@@ -787,8 +891,9 @@ namespace MageArena.Magic
                 target.ApplyScreenShake(0.24f, 0.30f);
             }
 
-            // Toss any ragdoll corpses caught in the 3m superheated shockwave
+            // Toss any ragdoll corpses & physical props caught in the 3m superheated shockwave
             MageArena.Visuals.MageRagdollCorpse.ApplyAreaImpulseToCorpses(center, radius + 1.0f, 19f, 12f, 18f);
+            MageArena.World.PhysicalProp.ApplyAreaImpulse(center, radius + 1.2f, 220f, 125f, 20f);
 
             if (isRmb && selfTarget != null)
             {
@@ -1163,6 +1268,7 @@ namespace MageArena.Magic
                 target.Model.DealDamage(dps * step, false, cfg, cfg.steamColor, "STEAM");
             }
             MageArena.Visuals.MageRagdollCorpse.ApplyDirectionalImpulseToCorpses(origin + dir * Mathf.Min(effectiveRange, 5f), 2.2f, dir * 10f + Vector3.up * 5f, 10f);
+            MageArena.World.PhysicalProp.ApplyDirectionalImpulse(origin + dir * Mathf.Min(effectiveRange, 5f), 2.6f, dir * 115f + Vector3.up * 35f, 12f);
         }
 
         private void UpdateSteamVisualTransform(float range, Vector3? explicitOrigin = null, Vector3? explicitDir = null)

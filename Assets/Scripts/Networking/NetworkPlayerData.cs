@@ -14,7 +14,8 @@ namespace MageArena.Multiplayer
     public enum GameModeType : byte
     {
         FreeForAll = 0,
-        CaptureTheFlag = 1
+        CaptureTheFlag = 1,
+        KingOfTheHill = 2
     }
 
     public enum TeamId : byte
@@ -36,6 +37,7 @@ namespace MageArena.Multiplayer
         public int Kills;
         public int Deaths;
         public int Assists;
+        public int Score;
         public int PingMs;
         public int SpawnSlot;
         public TeamId Team;
@@ -49,6 +51,7 @@ namespace MageArena.Multiplayer
             serializer.SerializeValue(ref Kills);
             serializer.SerializeValue(ref Deaths);
             serializer.SerializeValue(ref Assists);
+            serializer.SerializeValue(ref Score);
             serializer.SerializeValue(ref PingMs);
             serializer.SerializeValue(ref SpawnSlot);
             serializer.SerializeValue(ref Team);
@@ -63,6 +66,7 @@ namespace MageArena.Multiplayer
                 && Kills == other.Kills
                 && Deaths == other.Deaths
                 && Assists == other.Assists
+                && Score == other.Score
                 && PingMs == other.PingMs
                 && SpawnSlot == other.SpawnSlot
                 && Team == other.Team;

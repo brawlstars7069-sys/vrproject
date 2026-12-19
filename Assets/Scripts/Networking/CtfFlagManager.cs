@@ -3,9 +3,11 @@ using Unity.Collections;
 using Unity.Netcode;
 using UnityEngine;
 using UnityEngine.InputSystem;
+using MageArena.Audio;
 using MageArena.Combat;
 using MageArena.Magic;
 using MageArena.Movement;
+using MageArena.UI;
 using MageArena.Visuals;
 
 namespace MageArena.Multiplayer
@@ -188,7 +190,8 @@ namespace MageArena.Multiplayer
         {
             CurrentPromptText = "";
             var lobby = LobbyAndMatchManager.Instance;
-            if (lobby == null || lobby.Phase.Value != MatchPhase.Playing) return;
+            if (lobby == null || lobby.Phase.Value != MatchPhase.Playing || lobby.MatchCountdownRemaining.Value > 0f) return;
+            if (MatchStartCountdownController.Instance != null && MatchStartCountdownController.Instance.IsCountdownActive) return;
 
             var localObj = NetworkManager.Singleton?.LocalClient?.PlayerObject;
             var localPlayer = localObj != null ? localObj.GetComponent<NetworkPlayerController>() : null;
@@ -244,7 +247,7 @@ namespace MageArena.Multiplayer
         private void TryInteractFlagServer(ulong clientId)
         {
             var lobby = LobbyAndMatchManager.Instance;
-            if (lobby == null || lobby.Phase.Value != MatchPhase.Playing) return;
+            if (lobby == null || lobby.Phase.Value != MatchPhase.Playing || lobby.MatchCountdownRemaining.Value > 0f) return;
 
             var player = FindNetworkPlayer(clientId);
             if (player == null || player.IsDead.Value) return;
@@ -290,11 +293,8 @@ namespace MageArena.Multiplayer
 
                 player.SetCarriedFlagServer((byte)enemyTeam);
 
-                if (wasAtBase)
-                {
-                    // Immediately reset defending team's respawn cooldown to 3s!
-                    lobby.OnTeamFlagStolenServer(enemyTeam);
-                }
+                // Reset defending team's respawn to 3s, enable their +10% speed buff, and announce "+флаг" / "-флаг"!
+                lobby.OnTeamFlagPickedUpServer(myTeam, enemyTeam, wasAtBase);
 
                 string flagLabel = enemyTeam == TeamId.Red ? "Красный" : "Синий";
                 BroadcastAnnouncementClientRpc($"{pName} подобрал {flagLabel} флаг!", (byte)myTeam);
@@ -470,10 +470,11 @@ namespace MageArena.Multiplayer
             int carriedTeam = _soloCarryingBlue ? (int)TeamId.Blue : (_soloCarryingRed ? (int)TeamId.Red : 0);
 
             if (caster != null) caster.IsCarryingFlag = carrying;
+            if (mv != null) mv.TeamBuffSpeedMultiplier = CtfRespawnCalculator.ComputeStolenFlagSpeedMultiplier(_soloRedState != FlagState.AtBase);
             if (vis != null) vis.SetCarryingFlag(carrying, carriedTeam);
             if (arms != null) arms.SetCarryingFlag(carrying, carriedTeam);
 
-            if (isDead) return;
+            if (isDead || (MatchStartCountdownController.Instance != null && MatchStartCountdownController.Instance.IsCountdownActive)) return;
 
             if (carrying)
             {
@@ -522,6 +523,7 @@ namespace MageArena.Multiplayer
                     _soloCarryingBlue = true;
                     _soloBlueState = FlagState.Carried;
                     ShowLocalAnnouncement("Вы подняли Синий флаг! Несите его на Красную базу!", TeamId.Red);
+                    MatchAnnouncerAudio.Play(AnnouncerLine.FlagTakenAlly);
                 }
                 else if (_soloRedState == FlagState.Dropped && HorizontalDist(pPos, _soloRedPos) <= pickupRange)
                 {

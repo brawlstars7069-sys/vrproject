@@ -14,6 +14,7 @@ namespace MageArena.Multiplayer
         public const float EscalationStepSeconds = 3f;
         public const float MaxRespawnSeconds = 12f;
         public const int BaseDeathThreshold = 3;
+        public const float StolenFlagSpeedBonusMultiplier = 1.10f;
 
         public static float ComputeRespawnSeconds(int deathCountSinceReset, bool ownFlagAway)
         {
@@ -21,6 +22,14 @@ namespace MageArena.Multiplayer
             if (deathCountSinceReset <= BaseDeathThreshold) return BaseRespawnSeconds;
             float escalated = BaseRespawnSeconds + (deathCountSinceReset - BaseDeathThreshold) * EscalationStepSeconds;
             return Mathf.Min(MaxRespawnSeconds, escalated);
+        }
+
+        /// <summary>
+        /// When a team's flag is picked up / stolen, ALL players of that team gain +10% movement speed (1.10x).
+        /// </summary>
+        public static float ComputeStolenFlagSpeedMultiplier(bool ownFlagStolen)
+        {
+            return ownFlagStolen ? StolenFlagSpeedBonusMultiplier : 1.0f;
         }
     }
 }

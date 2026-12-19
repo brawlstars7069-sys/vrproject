@@ -88,6 +88,7 @@ namespace MageArena.Magic
         public bool IsStunned => StunTimer > 0f;
         public bool IsInvulnerable => InvulnerableTimer > 0f;
         public bool HasSpeedBuff => SpeedBuffTimer > 0f && SpeedBuffPercent > 0f;
+        public bool LastDamageWasSelf { get; private set; }
         public float RemainingBurnDamage => HasBurning ? Mathf.Max(0f, BurnDps * PrimaryTimer + _burnTickAccum) : 0f;
 
         private float _burnTickAccum;
@@ -105,6 +106,7 @@ namespace MageArena.Magic
         public void ResetHealth()
         {
             CurrentHp = MaxHp;
+            LastDamageWasSelf = false;
         }
 
         public void ApplyWet(float duration, int fireBlockCharges = 0, bool ignoreImmunity = false)
@@ -366,6 +368,7 @@ namespace MageArena.Magic
 
             if (applied > 0f)
             {
+                LastDamageWasSelf = isSelfDamage;
                 OnPopup?.Invoke(new DamagePopupInfo
                 {
                     Amount = applied,

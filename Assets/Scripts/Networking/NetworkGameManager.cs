@@ -1,4 +1,5 @@
 using System;
+using System.Collections;
 using System.Net;
 using System.Net.NetworkInformation;
 using System.Net.Sockets;
@@ -6,6 +7,7 @@ using Unity.Netcode;
 using Unity.Netcode.Transports.UTP;
 using UnityEngine;
 using UnityEngine.SceneManagement;
+using MageArena.Audio;
 using MageArena.UI;
 
 namespace MageArena.Multiplayer
@@ -26,10 +28,14 @@ namespace MageArena.Multiplayer
         [SerializeField] private GameObject networkPlayerPrefab;
 
         private GameModeType _pendingMode = GameModeType.FreeForAll;
+        private int _pendingFfaMapIndex = 0;
         private int _pendingDurationSec = 300;
         private int _pendingKillLimit = 15;
         private int _pendingMaxPlayers = 6;
         private ushort _pendingPort = 7777;
+        private Coroutine _connectTimeoutRoutine;
+        private Coroutine _deferredStartRoutine;
+        private bool _isConnectingClient;
 
         public GameObject NetworkPlayerPrefab => networkPlayerPrefab;
         public bool IsInMultiplayerSession => NetworkManager.Singleton != null && NetworkManager.Singleton.IsListening;
@@ -67,7 +73,69 @@ namespace MageArena.Multiplayer
             if (Instance == this) Instance = null;
         }
 
-        public bool StartHostLobby(int durationMinutes, int scoreLimit, int maxPlayers, ushort port, GameModeType mode = GameModeType.FreeForAll)
+        /// <summary>
+        /// Parses raw user input into a valid IPv4 address & optional port (supports "26.x.x.x", "26.x.x.x:7777", "localhost").
+        /// </summary>
+        public static bool TryParseEndpointInput(string rawIp, ushort fallbackPort, out string cleanIp, out ushort finalPort)
+        {
+            finalPort = fallbackPort < 1024 ? (ushort)7777 : fallbackPort;
+            string s = string.IsNullOrWhiteSpace(rawIp) ? "127.0.0.1" : rawIp.Trim();
+
+            int colonIdx = s.LastIndexOf(':');
+            if (colonIdx > 0 && colonIdx < s.Length - 1)
+            {
+                string portPart = s.Substring(colonIdx + 1).Trim();
+                if (ushort.TryParse(portPart, out ushort parsedPort) && parsedPort >= 1024)
+                {
+                    finalPort = parsedPort;
+                }
+                s = s.Substring(0, colonIdx).Trim();
+            }
+
+            if (string.Equals(s, "localhost", StringComparison.OrdinalIgnoreCase))
+            {
+                cleanIp = "127.0.0.1";
+                return true;
+            }
+
+            if (IPAddress.TryParse(s, out var addr) && addr.AddressFamily == AddressFamily.InterNetwork)
+            {
+                cleanIp = addr.ToString();
+                return true;
+            }
+
+            cleanIp = "127.0.0.1";
+            return false;
+        }
+
+        private static void ApplyReliableRadminTransportConfig(NetworkManager nm, UnityTransport utp)
+        {
+            if (utp != null)
+            {
+                // Generous Radmin VPN / LAN tolerances so slower PCs never time out during CTF scene load or spell bursts
+                utp.ConnectTimeoutMS = 1500;
+                utp.MaxConnectAttempts = 8;
+                utp.DisconnectTimeoutMS = 60000;
+                utp.HeartbeatTimeoutMS = 500;
+                utp.MaxPacketQueueSize = 512;
+                utp.MaxPayloadSize = 6144;
+            }
+            if (nm != null && nm.NetworkConfig != null)
+            {
+                nm.NetworkConfig.EnableSceneManagement = true;
+                nm.NetworkConfig.ConnectionApproval = true;
+                nm.NetworkConfig.LoadSceneTimeOut = 120;
+            }
+        }
+
+        private void CancelPendingRoutines()
+        {
+            if (_connectTimeoutRoutine != null) { StopCoroutine(_connectTimeoutRoutine); _connectTimeoutRoutine = null; }
+            if (_deferredStartRoutine != null) { StopCoroutine(_deferredStartRoutine); _deferredStartRoutine = null; }
+            _isConnectingClient = false;
+        }
+
+        public bool StartHostLobby(int durationMinutes, int scoreLimit, int maxPlayers, ushort port, GameModeType mode = GameModeType.FreeForAll, int ffaMapIndex = 0)
         {
             var nm = NetworkManager.Singleton;
             if (nm == null)
@@ -75,24 +143,56 @@ namespace MageArena.Multiplayer
                 OnStatusMessage?.Invoke("Ошибка: NetworkManager не найден на сцене!");
                 return false;
             }
+            if (lobbyManagerPrefab == null || networkPlayerPrefab == null)
+            {
+                OnStatusMessage?.Invoke("Ошибка: сетевые префабы не настроены в NetworkGameManager!");
+                return false;
+            }
 
-            if (nm.IsListening) nm.Shutdown();
+            CancelPendingRoutines();
 
             _pendingMode = mode;
+            _pendingFfaMapIndex = Mathf.Clamp(ffaMapIndex, 0, 1);
             _pendingDurationSec = Mathf.Clamp(durationMinutes, 1, 30) * 60;
             _pendingKillLimit = mode == GameModeType.CaptureTheFlag ? Mathf.Clamp(scoreLimit, 1, 20) : Mathf.Clamp(scoreLimit, 1, 100);
             _pendingMaxPlayers = Mathf.Clamp(maxPlayers, 2, 6);
             _pendingPort = port < 1024 ? (ushort)7777 : port;
             GameSettings.LastPort = _pendingPort;
 
-            var utp = nm.NetworkConfig.NetworkTransport as UnityTransport;
-            if (utp != null)
+            if (nm.IsListening || nm.ShutdownInProgress)
             {
-                // Bind to 0.0.0.0 so both Radmin VPN (26.x.x.x) and local 127.0.0.1 connections are accepted!
-                utp.SetConnectionData("0.0.0.0", _pendingPort, "0.0.0.0");
+                if (nm.IsListening) nm.Shutdown();
+                OnStatusMessage?.Invoke("Перезапуск сетевой сессии...");
+                _deferredStartRoutine = StartCoroutine(DeferredStartHostAfterShutdown());
+                return true;
             }
 
-            nm.NetworkConfig.ConnectionApproval = true;
+            return StartHostImmediate(nm);
+        }
+
+        private IEnumerator DeferredStartHostAfterShutdown()
+        {
+            var nm = NetworkManager.Singleton;
+            float waited = 0f;
+            while (nm != null && (nm.IsListening || nm.ShutdownInProgress) && waited < 3.0f)
+            {
+                waited += Time.unscaledDeltaTime;
+                yield return null;
+            }
+            _deferredStartRoutine = null;
+            if (nm != null) StartHostImmediate(nm);
+        }
+
+        private bool StartHostImmediate(NetworkManager nm)
+        {
+            var utp = nm.NetworkConfig.NetworkTransport as UnityTransport;
+            ApplyReliableRadminTransportConfig(nm, utp);
+            if (utp != null)
+            {
+                // Official UnityTransport Host config: local connect = 127.0.0.1, server listen = 0.0.0.0 (accepts Radmin 26.x.x.x + LAN + localhost!)
+                utp.SetConnectionData("127.0.0.1", _pendingPort, "0.0.0.0");
+            }
+
             nm.ConnectionApprovalCallback -= ApprovalCheck;
             nm.ConnectionApprovalCallback += ApprovalCheck;
             nm.OnClientDisconnectCallback -= HandleDisconnect;
@@ -104,14 +204,11 @@ namespace MageArena.Multiplayer
                 return false;
             }
 
-            if (lobbyManagerPrefab != null)
-            {
-                var lobbyGo = Instantiate(lobbyManagerPrefab);
-                var lobby = lobbyGo.GetComponent<LobbyAndMatchManager>();
-                lobby.SetNetworkPlayerPrefab(networkPlayerPrefab);
-                lobbyGo.GetComponent<NetworkObject>().Spawn();
-                lobby.ConfigureLobbyOnServer(_pendingMode, _pendingDurationSec, _pendingKillLimit, _pendingMaxPlayers, GetBestHostIp(), _pendingPort);
-            }
+            var lobbyGo = Instantiate(lobbyManagerPrefab);
+            var lobby = lobbyGo.GetComponent<LobbyAndMatchManager>();
+            lobby.SetNetworkPlayerPrefab(networkPlayerPrefab);
+            lobbyGo.GetComponent<NetworkObject>().Spawn();
+            lobby.ConfigureLobbyOnServer(_pendingMode, _pendingDurationSec, _pendingKillLimit, _pendingMaxPlayers, GetBestHostIp(), _pendingPort, _pendingFfaMapIndex);
 
             OnStatusMessage?.Invoke("Лобби создано!");
             return true;
@@ -126,20 +223,49 @@ namespace MageArena.Multiplayer
                 return false;
             }
 
-            if (nm.IsListening) nm.Shutdown();
+            if (!TryParseEndpointInput(ipAddress, port, out string ip, out ushort p))
+            {
+                OnStatusMessage?.Invoke("Ошибка: неверный IP-адрес! Введите IPv4 из Radmin VPN (например 26.x.x.x).");
+                return false;
+            }
 
-            string ip = string.IsNullOrWhiteSpace(ipAddress) ? "127.0.0.1" : ipAddress.Trim();
-            ushort p = port < 1024 ? (ushort)7777 : port;
+            CancelPendingRoutines();
             GameSettings.LastJoinIp = ip;
             GameSettings.LastPort = p;
 
+            if (nm.IsListening || nm.ShutdownInProgress)
+            {
+                if (nm.IsListening) nm.Shutdown();
+                OnStatusMessage?.Invoke($"Подключение к {ip}:{p}...");
+                _deferredStartRoutine = StartCoroutine(DeferredStartClientAfterShutdown(ip, p));
+                return true;
+            }
+
+            return StartClientImmediate(nm, ip, p);
+        }
+
+        private IEnumerator DeferredStartClientAfterShutdown(string ip, ushort port)
+        {
+            var nm = NetworkManager.Singleton;
+            float waited = 0f;
+            while (nm != null && (nm.IsListening || nm.ShutdownInProgress) && waited < 3.0f)
+            {
+                waited += Time.unscaledDeltaTime;
+                yield return null;
+            }
+            _deferredStartRoutine = null;
+            if (nm != null) StartClientImmediate(nm, ip, port);
+        }
+
+        private bool StartClientImmediate(NetworkManager nm, string ip, ushort p)
+        {
             var utp = nm.NetworkConfig.NetworkTransport as UnityTransport;
+            ApplyReliableRadminTransportConfig(nm, utp);
             if (utp != null)
             {
                 utp.SetConnectionData(ip, p);
             }
 
-            nm.NetworkConfig.ConnectionApproval = true;
             nm.OnClientConnectedCallback -= HandleConnected;
             nm.OnClientConnectedCallback += HandleConnected;
             nm.OnClientDisconnectCallback -= HandleDisconnect;
@@ -151,16 +277,41 @@ namespace MageArena.Multiplayer
                 return false;
             }
 
+            _isConnectingClient = true;
+            _connectTimeoutRoutine = StartCoroutine(ClientConnectTimeoutWatchdog(ip, p));
             OnStatusMessage?.Invoke($"Подключение к {ip}:{p}...");
             return true;
         }
 
+        private IEnumerator ClientConnectTimeoutWatchdog(string ip, ushort port)
+        {
+            yield return new WaitForSecondsRealtime(12.5f);
+            _connectTimeoutRoutine = null;
+            if (!_isConnectingClient) yield break;
+
+            _isConnectingClient = false;
+            var nm = NetworkManager.Singleton;
+            if (nm != null && nm.IsListening && !nm.IsConnectedClient)
+            {
+                nm.Shutdown();
+                OnStatusMessage?.Invoke($"Ошибка: нет ответа от {ip}:{port}. Проверьте Radmin VPN, порт и брандмауэр Windows.");
+            }
+        }
+
         public void LeaveSessionAndReturnToMenu(string message = null)
         {
+            CancelPendingRoutines();
             LastDisconnectMessage = message;
             Time.timeScale = 1f;
             Cursor.lockState = CursorLockMode.None;
             Cursor.visible = true;
+
+            string activeScene = SceneManager.GetActiveScene().name;
+            bool alreadyInMenu = activeScene == "AlchemyMenuScene" || activeScene == "MainMenuScene" || activeScene == "MainMenu";
+            if (!alreadyInMenu)
+            {
+                GameMusicPlayer.StopMusic();
+            }
 
             if (NetworkManager.Singleton != null && NetworkManager.Singleton.IsListening)
             {
@@ -174,9 +325,13 @@ namespace MageArena.Multiplayer
 
             OnSessionEnded?.Invoke();
 
-            if (SceneManager.GetActiveScene().name != "AlchemyMenuScene")
+            if (!alreadyInMenu)
             {
                 SceneManager.LoadScene("AlchemyMenuScene");
+            }
+            else if (!StartupIntroController.IsIntroActive)
+            {
+                GameMusicPlayer.PlayMainMenuMusic();
             }
         }
 
@@ -214,6 +369,8 @@ namespace MageArena.Multiplayer
         {
             if (NetworkManager.Singleton != null && clientId == NetworkManager.Singleton.LocalClientId)
             {
+                _isConnectingClient = false;
+                if (_connectTimeoutRoutine != null) { StopCoroutine(_connectTimeoutRoutine); _connectTimeoutRoutine = null; }
                 OnStatusMessage?.Invoke("Подключено к лобби!");
             }
         }
@@ -225,8 +382,10 @@ namespace MageArena.Multiplayer
 
             if (!nm.IsHost && clientId == nm.LocalClientId)
             {
+                bool wasConnecting = _isConnectingClient;
+                CancelPendingRoutines();
                 string reason = string.IsNullOrEmpty(nm.DisconnectReason)
-                    ? "Соединение с хостом потеряно."
+                    ? (wasConnecting ? "Ошибка: не удалось подключиться к хосту." : "Соединение с хостом потеряно.")
                     : nm.DisconnectReason;
                 LeaveSessionAndReturnToMenu(reason);
             }

@@ -205,7 +205,7 @@ Animator:
   m_Enabled: 1
   m_Avatar: {fileID: 9000000, guid: 45a69f58ace7e9743bf11003040af9c3, type: 3}
   m_Controller: {fileID: 9100000, guid: 196c9ec91446ea64aaa77a6fa05358f4, type: 2}
-  m_CullingMode: 1
+  m_CullingMode: 0
   m_UpdateMode: 0
   m_ApplyRootMotion: 0
   m_LinearVelocityBlending: 0
@@ -648,7 +648,7 @@ MonoBehaviour:
   movement: {fileID: 3914510965983751278}
   selfTarget: {fileID: 878861427929063327}
   castOrigin: {fileID: 3564876327393863763}
-  visualSync: {fileID: 0}
+  visualSync: {fileID: 3962343761444965054}
 --- !u!114 &2786596386876716043
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -661,7 +661,7 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: d5a57f767e5e46a458fc5d3c628d0cbb, type: 3}
   m_Name: 
   m_EditorClassIdentifier: Unity.Netcode.Runtime::Unity.Netcode.NetworkObject
-  GlobalObjectIdHash: 1643268366
+  GlobalObjectIdHash: 1727334665
   InScenePlacedSourceGlobalObjectIdHash: 0
   GhostObject: {fileID: 0}
   HasGhost: 0
@@ -671,7 +671,7 @@ MonoBehaviour:
   Ownership: 1
   AlwaysReplicateAsRoot: 0
   SynchronizeTransform: 1
-  m_InScenePlaced: 1
+  m_InScenePlaced: 0
   ActiveSceneSynchronization: 0
   SceneMigrationSynchronization: 0
   SpawnWithObservers: 1
@@ -693,14 +693,14 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: MageArena.Runtime::MageArena.Multiplayer.NetworkPlayerController
   ShowTopMostFoldoutHeaderGroup: 1
-  movement: {fileID: 0}
-  spellCaster: {fileID: 0}
-  combatTarget: {fileID: 0}
-  visualSync: {fileID: 0}
-  mainCamera: {fileID: 0}
-  audioListener: {fileID: 0}
-  viewmodelCamera: {fileID: 0}
-  fpsArms: {fileID: 0}
+  movement: {fileID: 3914510965983751278}
+  spellCaster: {fileID: 6767432284652523073}
+  combatTarget: {fileID: 878861427929063327}
+  visualSync: {fileID: 3962343761444965054}
+  mainCamera: {fileID: 8448237966459788281}
+  audioListener: {fileID: 1054608901144402050}
+  viewmodelCamera: {fileID: 7838517788275248945}
+  fpsArms: {fileID: 452718387352044943}
 --- !u!114 &2136944862211026679
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -2516,7 +2516,7 @@ SkinnedMeshRenderer:
   m_MaskInteraction: 0
   serializedVersion: 2
   m_Quality: 0
-  m_UpdateWhenOffscreen: 0
+  m_UpdateWhenOffscreen: 1
   m_SkinnedMotionVectors: 1
   m_Mesh: {fileID: -388471342115304196, guid: 45a69f58ace7e9743bf11003040af9c3, type: 3}
   m_Bones:
@@ -3645,7 +3645,7 @@ SkinnedMeshRenderer:
   m_MaskInteraction: 0
   serializedVersion: 2
   m_Quality: 0
-  m_UpdateWhenOffscreen: 0
+  m_UpdateWhenOffscreen: 1
   m_SkinnedMotionVectors: 1
   m_Mesh: {fileID: -1648397573723019588, guid: 45a69f58ace7e9743bf11003040af9c3, type: 3}
   m_Bones:

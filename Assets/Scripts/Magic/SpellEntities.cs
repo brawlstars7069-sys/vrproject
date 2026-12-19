@@ -530,6 +530,7 @@ namespace MageArena.Magic
                 hitTarget.RecordDeathImpulse(projDir * 18f + Vector3.up * 11f, UnityEngine.Random.onUnitSphere * 14f);
             }
             MageArena.Visuals.MageRagdollCorpse.ApplyAreaImpulseToCorpses(pos, Mathf.Max(2.4f, _radius * 4.5f), 16f, 11f, 14f);
+            MageArena.World.PhysicalProp.ApplyDirectionalImpulse(pos, Mathf.Max(2.2f, _radius * 4.0f), projDir * 145f + Vector3.up * 45f, 14f);
             SpellVfxHelper.SpawnPrefabOrBurst(_hitVfxPrefab, pos, _color, _radius * 2.4f, 0.35f, _cfg);
             if (_hitSfx != null) SpellAudioPlayer.PlayAt(_hitSfx, pos, _sfxVolume);
             _onHit?.Invoke(pos, hitTarget);
@@ -796,6 +797,7 @@ namespace MageArena.Magic
                 target.Model.DealDamage(dmg, isOwner, _cfg, _cfg.waterColor, "TSUNAMI");
             }
             MageArena.Visuals.MageRagdollCorpse.ApplyDirectionalImpulseToCorpses(transform.position, _radius + 1.0f, transform.forward * 16f + Vector3.up * 9f, 12f);
+            MageArena.World.PhysicalProp.ApplyDirectionalImpulse(transform.position, _radius + 1.2f, transform.forward * 165f + Vector3.up * 65f, 16f);
         }
 
         private void ApplyWhirlpoolPull()
@@ -856,6 +858,7 @@ namespace MageArena.Magic
             if (_kind == HazardKind.ElectricWhirlpool)
             {
                 MageArena.Visuals.MageRagdollCorpse.ApplyAreaImpulseToCorpses(transform.position, _radius + 1.0f, 5f, 9f, 16f);
+                MageArena.World.PhysicalProp.ApplyAreaImpulse(transform.position, _radius + 1.2f, -95f, 75f, 22f);
             }
         }
     }
@@ -994,6 +997,7 @@ namespace MageArena.Magic
             {
                 // Continuously rocket & spin any dead ragdoll corpses caught inside the Fire Tornado!
                 MageArena.Visuals.MageRagdollCorpse.ApplyAreaImpulseToCorpses(transform.position, _radius + 1.5f, 7f, 16f, 22f);
+                MageArena.World.PhysicalProp.ApplyAreaImpulse(transform.position, _radius + 1.6f, 70f, 160f, 26f);
             }
 
             if (finished)

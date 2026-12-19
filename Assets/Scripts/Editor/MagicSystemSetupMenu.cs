@@ -43,10 +43,37 @@ namespace MageArena.EditorTools
             Debug.Log($"Stage 2 Magic System configured! Created {spells.Count} spell assets, ScarecrowDummy, and Magic HUD.");
         }
 
+        /// <summary>
+        /// Non-destructive scene wiring for arena builders (e.g. NightClubArenaBuilderMenu):
+        /// Wires Player (CombatTarget, SpellCasterController) and MagicHudUI against existing
+        /// ElementMatrixConfig &amp; SpellDatabase WITHOUT overwriting any Spell_*.asset files or spawning ScarecrowDummy.
+        /// Also guarantees selfDamageMinHpFloor remains 0f so players can always self-kill across all modes.
+        /// </summary>
+        public static void WireScenePlayerAndHudOnly()
+        {
+            var matrix = AssetDatabase.LoadAssetAtPath<ElementMatrixConfig>(MatrixConfigPath);
+            var db = AssetDatabase.LoadAssetAtPath<SpellDatabase>(DatabasePath);
+            if (matrix == null || db == null)
+            {
+                SetupStage2();
+                return;
+            }
+
+            if (matrix.selfDamageMinHpFloor != 0f)
+            {
+                matrix.selfDamageMinHpFloor = 0f;
+                EditorUtility.SetDirty(matrix);
+                AssetDatabase.SaveAssets();
+            }
+
+            WirePlayer(db, matrix);
+            SetupMagicHud();
+        }
+
         private static void ConfigureMatrixDefaults(ElementMatrixConfig m)
         {
             m.playerMaxHp = 100f;
-            m.selfDamageMinHpFloor = 1f;
+            m.selfDamageMinHpFloor = 0f;
             m.selfHazardDamageMultiplier = 0.5f;
             m.meleeDamage = 20f;
             m.meleeRange = 2.4f;
@@ -333,10 +360,11 @@ namespace MageArena.EditorTools
             // 123: Вода+Шторм+Пламя / Триединство
             list.Add(MakeSpell("123", "Триединство", new Color(0.95f, 0.8f, 0.35f), cfg.healColor, s =>
             {
-                s.lmbDescription = "Комбо-снаряд: вода (15) → молния (20) → пламя (10) + горение 6/с 2с.";
+                s.lmbDescription = "Исцеляющий снаряд: восстанавливает +30 HP любому игроку (союзнику или врагу).";
                 s.rmbDescription = "Исцеляет игрока на +20 HP (негативные эффекты остаются).";
                 s.lmbBehavior = SpellLmbBehavior.TrinityBolt;
                 s.lmbBaseDamage = 45f;
+                s.lmbHealAmount = 30f;
                 s.lmbTrinityWaterDamage = 15f;
                 s.lmbTrinityStormDamage = 20f;
                 s.lmbTrinityFlameDamage = 10f;
@@ -349,18 +377,24 @@ namespace MageArena.EditorTools
                 s.rmbSelfHeal = 20f;
             }));
 
-            // 133: Вода+Пламя×2 / Огненная река
-            list.Add(MakeSpell("133", "Огненная река", new Color(1f, 0.36f, 0.08f), new Color(0.75f, 0.2f, 0.05f), s =>
+            // 133: Вода+Пламя×2 / Термический шок
+            list.Add(MakeSpell("133", "Термический шок", new Color(1f, 0.56f, 0.2f), new Color(0.86f, 0.92f, 0.98f), s =>
             {
-                s.lmbDescription = "Граната → лавовая лужа 5×5м на 6с: 10/с + замедление 30% + поджигание.";
-                s.rmbDescription = "Лавовая лужа под ноги (6с): наносит владельцу в 2 раза меньше урона (5/с).";
+                s.lmbDescription = "Мгновенный выброс перегретого пара вокруг игрока (R=3 м): 35 урона (+10 за каждый негативный эффект), снимает все эффекты с задетых целей.";
+                s.rmbDescription = "Выброс пара (R=3 м, 35 + 10 за эффект врага), 15 урона себе, снимает все эффекты с себя и даёт +20% скорости на 3 сек.";
                 s.lmbBehavior = SpellLmbBehavior.LavaGrenade;
+                s.lmbBaseDamage = 35f;
+                s.lmbRadius = 3f;
                 s.lmbProjectileSpeed = 20f;
                 s.lmbHazardDps = 10f;
                 s.lmbHazardDuration = 6f;
-                s.lmbHazardRadius = 2.5f; // 5x5m diameter
+                s.lmbHazardRadius = 2.5f;
                 s.lmbSlowPercent = 0.30f;
                 s.rmbBehavior = SpellRmbBehavior.SelfLavaPoolUnderFeet;
+                s.rmbSelfDamage = 15f;
+                s.rmbDuration = 3f;
+                s.rmbRadius = 3f;
+                s.rmbCleanseAllDebuffs = true;
                 s.rmbHazardDps = 10f;
                 s.rmbHazardDuration = 6f;
                 s.rmbHazardRadius = 2.5f;
@@ -772,26 +806,35 @@ namespace MageArena.EditorTools
 
             var player = GameObject.Find("Player");
             var mso = new SerializedObject(magicHud);
+            void SetObjProp(string propName, UnityEngine.Object val)
+            {
+                var p = mso.FindProperty(propName);
+                if (p != null) p.objectReferenceValue = val;
+            }
+
             if (player != null)
             {
-                mso.FindProperty("caster").objectReferenceValue = player.GetComponent<SpellCasterController>();
-                mso.FindProperty("playerTarget").objectReferenceValue = player.GetComponent<CombatTarget>();
+                SetObjProp("caster", player.GetComponent<SpellCasterController>());
+                SetObjProp("playerTarget", player.GetComponent<CombatTarget>());
             }
-            mso.FindProperty("hpFillImage").objectReferenceValue = hpFillImg;
-            mso.FindProperty("hpText").objectReferenceValue = hpText;
-            mso.FindProperty("playerStatusText").objectReferenceValue = playerStatusText;
-            mso.FindProperty("modeText").objectReferenceValue = modeText;
-            mso.FindProperty("spellTitleText").objectReferenceValue = spellTitleText;
-            mso.FindProperty("spellHintText").objectReferenceValue = spellHintText;
+            SetObjProp("hpFillImage", hpFillImg);
+            SetObjProp("hpText", hpText);
+            SetObjProp("playerStatusText", playerStatusText);
+            SetObjProp("modeText", modeText);
+            SetObjProp("spellTitleText", spellTitleText);
+            SetObjProp("spellHintText", spellHintText);
 
             var bgProp = mso.FindProperty("slotBackgrounds");
-            bgProp.arraySize = 3;
-            var lblProp = mso.FindProperty("slotLabels");
-            lblProp.arraySize = 3;
-            for (int i = 0; i < 3; i++)
+            if (bgProp != null)
             {
-                bgProp.GetArrayElementAtIndex(i).objectReferenceValue = slotBgs[i];
-                lblProp.GetArrayElementAtIndex(i).objectReferenceValue = slotLabels[i];
+                bgProp.arraySize = 3;
+                for (int i = 0; i < 3; i++) bgProp.GetArrayElementAtIndex(i).objectReferenceValue = slotBgs[i];
+            }
+            var lblProp = mso.FindProperty("slotLabels");
+            if (lblProp != null)
+            {
+                lblProp.arraySize = 3;
+                for (int i = 0; i < 3; i++) lblProp.GetArrayElementAtIndex(i).objectReferenceValue = slotLabels[i];
             }
             mso.ApplyModifiedProperties();
         }

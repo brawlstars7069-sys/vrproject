@@ -132,8 +132,13 @@ namespace MageArena.EditorTools
             var animator = visual.GetComponent<Animator>();
             if (animator == null) animator = visual.AddComponent<Animator>();
             animator.runtimeAnimatorController = controller;
+            animator.cullingMode = AnimatorCullingMode.AlwaysAnimate;
             animator.applyRootMotion = false;
             animator.enabled = idleClip != null;
+            foreach (var smr in visual.GetComponentsInChildren<SkinnedMeshRenderer>(true))
+            {
+                if (smr != null) smr.updateWhenOffscreen = true;
+            }
 
             var sync = visual.AddComponent<MageVisualSync>();
             var so = new SerializedObject(sync);

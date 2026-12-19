@@ -31,8 +31,51 @@ namespace MageArena.Visuals
 
         private readonly List<Rigidbody> _bodies = new List<Rigidbody>(12);
         private readonly List<Collider> _colliders = new List<Collider>(12);
+        private Renderer[] _renderers;
         private Rigidbody _hipsBody;
         private float _lastKickTime;
+        private ulong _ownerClientId = ulong.MaxValue;
+        public const float MaxCorpseImpactDamage = 50f;
+        public const float CorpseLaunchSpeed = 30f;
+
+        private bool _isHeldByTelekinesis;
+        private bool _isLaunchedByTelekinesis;
+        private bool _allowSelfHit;
+        private float _launchedTimer;
+        private MageArena.Combat.CombatTarget _launchOwner;
+        private ulong _launchOwnerClientId = ulong.MaxValue;
+        private Vector3 _prevHipsCenter;
+        private float _prevHipsSpeed;
+        private readonly HashSet<MageArena.Combat.CombatTarget> _hitTargetsThisThrow = new HashSet<MageArena.Combat.CombatTarget>();
+
+        /// <summary>
+        /// Pure speed-to-damage calculation for a Telekinesis-launched ragdoll corpse (unit-testable):
+        /// Below 5 m/s -> 0 damage. Scales cleanly up to 50 damage at full launch speed!
+        /// </summary>
+        public static float ComputeImpactDamage(float impactSpeed)
+        {
+            const float minSpeed = 5.0f;
+            if (impactSpeed < minSpeed) return 0f;
+            float maxSpeed = CorpseLaunchSpeed * 0.92f;
+            float t = Mathf.Clamp01((impactSpeed - minSpeed) / Mathf.Max(1f, maxSpeed - minSpeed));
+            return Mathf.Clamp(Mathf.Lerp(MaxCorpseImpactDamage * 0.20f, MaxCorpseImpactDamage, t), 0f, MaxCorpseImpactDamage);
+        }
+
+        public static IReadOnlyList<MageRagdollCorpse> AllCorpses => ActiveCorpses;
+        public ulong OwnerClientId { get => _ownerClientId; set => _ownerClientId = value; }
+        public Rigidbody HipsBody => _hipsBody;
+        public Renderer[] Renderers => _renderers;
+        public bool IsHeldByTelekinesis => _isHeldByTelekinesis;
+
+        public static MageRagdollCorpse FindByOwnerClientId(ulong ownerClientId)
+        {
+            for (int i = ActiveCorpses.Count - 1; i >= 0; i--)
+            {
+                var c = ActiveCorpses[i];
+                if (c != null && c._ownerClientId == ownerClientId) return c;
+            }
+            return null;
+        }
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
         private static void ResetStatics()
@@ -114,6 +157,7 @@ namespace MageArena.Visuals
             }
 
             var corpse = clone.AddComponent<MageRagdollCorpse>();
+            corpse._renderers = clone.GetComponentsInChildren<Renderer>(true);
             corpse.BuildHumanoidRagdoll(clone.GetComponentInChildren<Animator>(true));
 
             // Apply exaggerated initial death impulse so killing spells send the body flying dramatically!
@@ -332,6 +376,184 @@ namespace MageArena.Visuals
             tag.Body = rb;
             _bodies.Add(rb);
             _colliders.Add(col);
+        }
+
+        public void BeginTelekinesisHold()
+        {
+            _isHeldByTelekinesis = true;
+            _isLaunchedByTelekinesis = false;
+            _launchedTimer = 0f;
+            _hitTargetsThisThrow.Clear();
+            for (int i = 0; i < _bodies.Count; i++)
+            {
+                var rb = _bodies[i];
+                if (rb == null) continue;
+                rb.useGravity = false;
+                rb.linearDamping = 2.6f;
+                rb.angularDamping = 1.2f;
+                rb.collisionDetectionMode = CollisionDetectionMode.ContinuousDynamic;
+                rb.WakeUp();
+            }
+        }
+
+        public void SteerTelekinesisHold(Vector3 safeTargetPos, Vector3 spinAxis, float spinSpeedRad)
+        {
+            if (!_isHeldByTelekinesis || _hipsBody == null) return;
+            Vector3 toTarget = safeTargetPos - _hipsBody.worldCenterOfMass;
+            float dist = toTarget.magnitude;
+            float desiredSpd = Mathf.Min(dist * 17f, 24f);
+            Vector3 vel = dist > 0.01f ? (toTarget / dist) * desiredSpd : Vector3.zero;
+            _hipsBody.linearVelocity = Vector3.Lerp(_hipsBody.linearVelocity, vel, Mathf.Clamp01(Time.fixedDeltaTime * 20f));
+            _hipsBody.angularVelocity = Vector3.Lerp(_hipsBody.angularVelocity, spinAxis.normalized * spinSpeedRad, Mathf.Clamp01(Time.fixedDeltaTime * 10f));
+        }
+
+        public void ReleaseTelekinesisDrop()
+        {
+            _isHeldByTelekinesis = false;
+            for (int i = 0; i < _bodies.Count; i++)
+            {
+                var rb = _bodies[i];
+                if (rb == null) continue;
+                rb.useGravity = true;
+                rb.linearDamping = 0.25f;
+                rb.angularDamping = 0.55f;
+            }
+        }
+
+        public void LaunchTelekinesis(Vector3 launchDir, MageArena.Combat.CombatTarget owner, ulong ownerClientId, Vector3? syncPos = null, bool allowSelfHit = false)
+        {
+            _isHeldByTelekinesis = false;
+            _isLaunchedByTelekinesis = true;
+            _allowSelfHit = allowSelfHit;
+            _launchedTimer = 2.6f;
+            _launchOwner = owner;
+            _launchOwnerClientId = ownerClientId;
+            _hitTargetsThisThrow.Clear();
+
+            if (syncPos.HasValue && _hipsBody != null)
+            {
+                var bounds = MageArena.World.MapPlayableBounds.Instance;
+                Vector3 clamped = bounds != null
+                    ? bounds.ClampInsideBounds(syncPos.Value, 0.75f, 0.25f, 14f)
+                    : syncPos.Value;
+                Vector3 shift = clamped - _hipsBody.worldCenterOfMass;
+                if (shift.sqrMagnitude > 0.0025f)
+                {
+                    for (int i = 0; i < _bodies.Count; i++)
+                    {
+                        if (_bodies[i] != null) _bodies[i].position += shift;
+                    }
+                }
+            }
+
+            Vector3 dir = launchDir.sqrMagnitude > 0.001f ? launchDir.normalized : Vector3.forward;
+            for (int i = 0; i < _bodies.Count; i++)
+            {
+                var rb = _bodies[i];
+                if (rb == null) continue;
+                rb.useGravity = true;
+                rb.linearDamping = 0.20f;
+                rb.angularDamping = 0.45f;
+                rb.collisionDetectionMode = CollisionDetectionMode.ContinuousDynamic;
+                rb.linearVelocity = dir * CorpseLaunchSpeed;
+                rb.angularVelocity = Random.onUnitSphere * 8f;
+                rb.WakeUp();
+            }
+
+            _prevHipsCenter = CenterPosition;
+            _prevHipsSpeed = CorpseLaunchSpeed;
+        }
+
+        private void FixedUpdate()
+        {
+            if (_hipsBody == null) return;
+
+            if (_isLaunchedByTelekinesis)
+            {
+                _launchedTimer -= Time.fixedDeltaTime;
+                Vector3 curCenter = CenterPosition;
+                float spd = _hipsBody.linearVelocity.magnitude;
+                float sweepSpd = Mathf.Max(spd, _prevHipsSpeed * 0.92f);
+
+                if (sweepSpd >= 5.0f)
+                {
+                    // Knock nearby props and deal speed-scaled corpse damage (up to 50) to enemies, allies, and self on RMB self-throw!
+                    MageArena.World.PhysicalProp.ApplyDirectionalImpulse(curCenter, 1.45f, _hipsBody.linearVelocity * 5.0f, 14f);
+                    Vector3 prev = (_prevHipsCenter - curCenter).sqrMagnitude > 0.0001f ? _prevHipsCenter : curCenter;
+                    Collider[] hits = Physics.OverlapCapsule(prev, curCenter, 0.80f, ~0, QueryTriggerInteraction.Ignore);
+                    foreach (var col in hits)
+                    {
+                        var target = col.GetComponentInParent<MageArena.Combat.CombatTarget>();
+                        if (target == null || target.Model == null || target.Model.CurrentHp <= 0f) continue;
+
+                        bool isSelfHit = target == _launchOwner;
+                        if (isSelfHit && !_allowSelfHit) continue;
+                        if (!_hitTargetsThisThrow.Add(target)) continue;
+
+                        float dmg = ComputeImpactDamage(sweepSpd);
+                        if (dmg <= 0.5f) continue;
+
+                        bool isNet = Unity.Netcode.NetworkManager.Singleton != null && Unity.Netcode.NetworkManager.Singleton.IsListening;
+                        Vector3 velDir = _hipsBody.linearVelocity.sqrMagnitude > 0.1f
+                            ? _hipsBody.linearVelocity.normalized
+                            : (target.CenterPosition - curCenter).normalized;
+                        target.RecordDeathImpulse(velDir * (sweepSpd * 0.85f) + Vector3.up * 8.5f, Random.onUnitSphere * 16f);
+
+                        if (!isNet || Unity.Netcode.NetworkManager.Singleton.IsServer)
+                        {
+                            if (isSelfHit) target.LastAttackerClientId = target.OwnerClientId;
+                            else if (_launchOwnerClientId != ulong.MaxValue) target.LastAttackerClientId = _launchOwnerClientId;
+                            else if (_launchOwner != null) target.LastAttackerClientId = _launchOwner.OwnerClientId;
+
+                            target.Model.DealDamage(dmg, isSelfHit, target.MatrixConfig, new Color(0.72f, 0.48f, 1.0f), "CORPSE");
+                            target.ApplyScreenShake(Mathf.Clamp(dmg / 100f * 0.50f, 0.16f, 0.35f), 0.28f);
+                        }
+
+                        if (isSelfHit)
+                        {
+                            // Bounce ragdoll cleanly off caster after RMB self-slam
+                            for (int b = 0; b < _bodies.Count; b++)
+                            {
+                                if (_bodies[b] != null) _bodies[b].linearVelocity = -velDir * 4.2f + Vector3.up * 2.5f;
+                            }
+                            _allowSelfHit = false;
+                        }
+
+                        SpellVfxHelper.SpawnBurst(curCenter, new Color(0.72f, 0.48f, 1.0f), 0.65f, 0.28f);
+                    }
+                }
+
+                _prevHipsCenter = curCenter;
+                _prevHipsSpeed = spd;
+
+                if (_launchedTimer <= 0f || spd < 2.2f)
+                {
+                    _isLaunchedByTelekinesis = false;
+                    _allowSelfHit = false;
+                    _hitTargetsThisThrow.Clear();
+                }
+            }
+
+            // Keep ragdoll corpses inside playable arena bounds so Telekinesis never throws corpses off-map
+            var bounds = MageArena.World.MapPlayableBounds.Instance;
+            if (bounds != null)
+            {
+                Bounds pb = bounds.PlayableBounds;
+                Vector3 p = _hipsBody.position;
+                if (p.x < pb.min.x + 0.5f || p.x > pb.max.x - 0.5f || p.z < pb.min.z + 0.5f || p.z > pb.max.z - 0.5f || p.y < pb.min.y - 2f)
+                {
+                    Vector3 clamped = bounds.ClampInsideBounds(p, 0.75f, 0.25f, 16f);
+                    Vector3 shift = clamped - p;
+                    for (int i = 0; i < _bodies.Count; i++)
+                    {
+                        if (_bodies[i] != null)
+                        {
+                            _bodies[i].position += shift;
+                            _bodies[i].linearVelocity *= 0.25f;
+                        }
+                    }
+                }
+            }
         }
 
         /// <summary>

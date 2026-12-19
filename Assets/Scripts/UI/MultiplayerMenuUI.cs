@@ -18,7 +18,15 @@ namespace MageArena.UI
         private static readonly int[] KillLimitOptions = { 5, 10, 15, 20, 30 };
         private static readonly int[] FlagLimitOptions = { 1, 2, 3, 5, 7, 10 };
 
+        private static readonly GameModeType[] ModeOrder =
+        {
+            GameModeType.CaptureTheFlag,
+            GameModeType.KingOfTheHill,
+            GameModeType.FreeForAll
+        };
+
         private GameModeType _selectedMode = GameModeType.CaptureTheFlag;
+        private int _ffaMapIndex = 0;
         private int _durationIndex = 1; // 5 min
         private int _killLimitIndex = 2; // 15 kills
         private int _flagLimitIndex = 2; // 3 flags
@@ -31,6 +39,7 @@ namespace MageArena.UI
 
         // Server Select controls
         private Text _modeValText;
+        private Text _mapValText;
         private Text _scoreLimitLabelText;
         private Text _durationValText;
         private Text _killLimitValText;
@@ -183,7 +192,8 @@ namespace MageArena.UI
 
         private void HandleStatus(string msg)
         {
-            bool err = msg.Contains("Ошибка") || msg.Contains("Не удалось") || msg.Contains("потеряно");
+            bool err = msg.Contains("Ошибка") || msg.Contains("Не удалось") || msg.Contains("потеряно")
+                || msg.Contains("нет ответа") || msg.Contains("неверный") || msg.Contains("Таймаут");
             SetStatus(msg, err);
         }
 
@@ -219,7 +229,7 @@ namespace MageArena.UI
                 : KillLimitOptions[_killLimitIndex];
             if (NetworkGameManager.Instance != null)
             {
-                NetworkGameManager.Instance.StartHostLobby(minutes, scoreLimit, _maxPlayers, port, _selectedMode);
+                NetworkGameManager.Instance.StartHostLobby(minutes, scoreLimit, _maxPlayers, port, _selectedMode, _ffaMapIndex);
             }
             else
             {
@@ -227,24 +237,31 @@ namespace MageArena.UI
             }
         }
 
-        private void ToggleSelectedMode()
+        private void CycleSelectedMode(int delta)
         {
-            _selectedMode = _selectedMode == GameModeType.FreeForAll
-                ? GameModeType.CaptureTheFlag
-                : GameModeType.FreeForAll;
+            int idx = System.Array.IndexOf(ModeOrder, _selectedMode);
+            if (idx < 0) idx = 0;
+            idx = (idx + delta + ModeOrder.Length) % ModeOrder.Length;
+            _selectedMode = ModeOrder[idx];
             RefreshHostModeLabels();
         }
 
         private void RefreshHostModeLabels()
         {
             bool isCtf = _selectedMode == GameModeType.CaptureTheFlag;
-            if (_modeValText != null) _modeValText.text = isCtf ? "Захват флага" : "Каждый за себя";
-            if (_scoreLimitLabelText != null) _scoreLimitLabelText.text = isCtf ? "Флагов для победы:" : "Убийств для победы:";
+            bool isKoth = _selectedMode == GameModeType.KingOfTheHill;
+
+            if (_modeValText != null)
+                _modeValText.text = isCtf ? "Захват флага" : (isKoth ? "Царь горы" : "Каждый за себя");
+            if (_mapValText != null)
+                _mapValText.text = isCtf ? "Захват флага" : (isKoth ? "Хижина Кобейна" : "Цитадель в горах");
+            if (_scoreLimitLabelText != null)
+                _scoreLimitLabelText.text = isCtf ? "Флагов для победы:" : (isKoth ? "Условие победы:" : "Убийств для победы:");
             if (_killLimitValText != null)
             {
                 _killLimitValText.text = isCtf
                     ? FlagLimitOptions[_flagLimitIndex].ToString()
-                    : KillLimitOptions[_killLimitIndex].ToString();
+                    : (isKoth ? "По времени" : KillLimitOptions[_killLimitIndex].ToString());
             }
         }
 
@@ -275,8 +292,13 @@ namespace MageArena.UI
 
             int mins = Mathf.Max(1, lobby.MatchDurationSeconds.Value / 60);
             bool isCtf = lobby.GameMode.Value == GameModeType.CaptureTheFlag;
-            string modeLabel = isCtf ? "Захват флага (CTF)" : "Каждый сам за себя";
-            string limitLabel = isCtf ? $"До {lobby.KillLimit.Value} флагов" : $"До {lobby.KillLimit.Value} убийств";
+            bool isKoth = lobby.GameMode.Value == GameModeType.KingOfTheHill;
+            string modeLabel = isCtf
+                ? "CTF (Захват флага)"
+                : (isKoth ? "Царь горы (Хижина Кобейна)" : "FFA (Цитадель в горах)");
+            string limitLabel = isCtf
+                ? $"До {lobby.KillLimit.Value} флагов"
+                : (isKoth ? "По таймеру" : $"До {lobby.KillLimit.Value} убийств");
             _lobbyInfoText.text = $"Режим: {modeLabel}   |   Время: {mins} мин   |   {limitLabel}   |   Игроки: {lobby.Players.Count}/{lobby.MaxPlayers.Value}";
             _lobbyAddressText.text = $"Адрес сервера (Radmin / LAN):  {lobby.HostIpDisplay.Value} : {lobby.HostPort.Value}";
 
@@ -374,7 +396,7 @@ namespace MageArena.UI
             _serverSelectCard.anchorMin = new Vector2(0.5f, 0.5f);
             _serverSelectCard.anchorMax = new Vector2(0.5f, 0.5f);
             _serverSelectCard.pivot = new Vector2(0.5f, 0.5f);
-            _serverSelectCard.sizeDelta = new Vector2(920f, 610f);
+            _serverSelectCard.sizeDelta = new Vector2(920f, 650f);
 
             var rootVlg = _serverSelectCard.gameObject.AddComponent<VerticalLayoutGroup>();
             rootVlg.padding = new RectOffset(32, 32, 24, 22);
@@ -390,7 +412,7 @@ namespace MageArena.UI
             // Two columns: Left = Create Lobby, Right = Join by IP:Port
             var cols = new GameObject("Columns", typeof(RectTransform), typeof(HorizontalLayoutGroup));
             cols.transform.SetParent(_serverSelectCard, false);
-            cols.GetComponent<RectTransform>().sizeDelta = new Vector2(0f, 415f);
+            cols.GetComponent<RectTransform>().sizeDelta = new Vector2(0f, 455f);
             var hlg = cols.GetComponent<HorizontalLayoutGroup>();
             hlg.spacing = 24f;
             hlg.childControlWidth = true;
@@ -411,8 +433,13 @@ namespace MageArena.UI
             hTitle.rectTransform.sizeDelta = new Vector2(0f, 26f);
 
             CreateStepperRow(hostBox, "Режим игры:", () => "Захват флага",
-                ToggleSelectedMode, ToggleSelectedMode,
-                out _modeValText, out _, valueWidth: 146f);
+                () => CycleSelectedMode(-1), () => CycleSelectedMode(+1),
+                out _modeValText, out _, valueWidth: 158f);
+
+            CreateStepperRow(hostBox, "Карта:", () => "Захват флага",
+                () => CycleSelectedMode(-1),
+                () => CycleSelectedMode(+1),
+                out _mapValText, out _, valueWidth: 158f);
 
             CreateStepperRow(hostBox, "Время матча:", () => $"{DurationOptionsMin[_durationIndex]} мин",
                 () => { _durationIndex = (_durationIndex + DurationOptionsMin.Length - 1) % DurationOptionsMin.Length; _durationValText.text = $"{DurationOptionsMin[_durationIndex]} мин"; },
@@ -422,6 +449,7 @@ namespace MageArena.UI
             CreateStepperRow(hostBox, "Флагов для победы:", () => $"{FlagLimitOptions[_flagLimitIndex]}",
                 () =>
                 {
+                    if (_selectedMode == GameModeType.KingOfTheHill) return;
                     if (_selectedMode == GameModeType.CaptureTheFlag)
                         _flagLimitIndex = (_flagLimitIndex + FlagLimitOptions.Length - 1) % FlagLimitOptions.Length;
                     else
@@ -430,13 +458,14 @@ namespace MageArena.UI
                 },
                 () =>
                 {
+                    if (_selectedMode == GameModeType.KingOfTheHill) return;
                     if (_selectedMode == GameModeType.CaptureTheFlag)
                         _flagLimitIndex = (_flagLimitIndex + 1) % FlagLimitOptions.Length;
                     else
                         _killLimitIndex = (_killLimitIndex + 1) % KillLimitOptions.Length;
                     RefreshHostModeLabels();
                 },
-                out _killLimitValText, out _scoreLimitLabelText);
+                out _killLimitValText, out _scoreLimitLabelText, valueWidth: 112f);
 
             CreateStepperRow(hostBox, "Макс. игроков:", () => $"{_maxPlayers}",
                 () => { _maxPlayers = Mathf.Max(2, _maxPlayers - 1); _maxPlayersValText.text = $"{_maxPlayers}"; },

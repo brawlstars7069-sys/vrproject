@@ -1,5 +1,6 @@
 using System;
 using UnityEngine;
+using MageArena.Audio;
 using MageArena.Magic;
 using MageArena.Movement;
 using MageArena.Visuals;
@@ -35,6 +36,7 @@ namespace MageArena.Combat
         public event Action<DamagePopupInfo, Vector3> OnDamagePopup;
         public event Action<Vector3, float, float> OnTornadoTrapped;
         public event Action<float, float> OnScreenShakeRequested;
+        public event Action<float> OnStunApplied;
 
         public void RecordDeathImpulse(Vector3 impulse, Vector3 torque)
         {
@@ -95,6 +97,7 @@ namespace MageArena.Combat
                 {
                     _isSingleplayerDead = true;
                     _respawnTimer = 0f;
+                    MatchAnnouncerAudio.Play(AnnouncerLine.Suicide);
                     var vs = GetComponentInChildren<MageVisualSync>(true);
                     if (_singleplayerCorpse != null) Destroy(_singleplayerCorpse.gameObject);
                     _singleplayerCorpse = MageRagdollCorpse.SpawnFromVisual(vs, LastHitImpulse, LastHitTorque);
@@ -145,6 +148,7 @@ namespace MageArena.Combat
             {
                 _movement.ApplyStun(duration);
             }
+            OnStunApplied?.Invoke(duration);
         }
 
         public void ApplyAimKick()

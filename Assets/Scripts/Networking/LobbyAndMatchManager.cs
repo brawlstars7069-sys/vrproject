@@ -5,6 +5,7 @@ using Unity.Netcode;
 using Unity.Netcode.Transports.UTP;
 using UnityEngine;
 using UnityEngine.SceneManagement;
+using MageArena.Audio;
 using MageArena.UI;
 using MageArena.World;
 
@@ -22,14 +23,17 @@ namespace MageArena.Multiplayer
 
         [Header("Scene & Prefabs")]
         [SerializeField] private string arenaSceneName = "NordicFortressScene";
+        [SerializeField] private string nightClubSceneName = "NightClubArenaScene";
         [SerializeField] private string ctfSceneName = "CTF";
         [SerializeField] private GameObject networkPlayerPrefab;
 
         public readonly NetworkVariable<GameModeType> GameMode = new NetworkVariable<GameModeType>(GameModeType.FreeForAll);
+        public readonly NetworkVariable<int> FfaMapIndex = new NetworkVariable<int>(0);
         public readonly NetworkVariable<int> MatchDurationSeconds = new NetworkVariable<int>(300);
         public readonly NetworkVariable<int> KillLimit = new NetworkVariable<int>(15);
         public readonly NetworkVariable<int> MaxPlayers = new NetworkVariable<int>(6);
         public readonly NetworkVariable<MatchPhase> Phase = new NetworkVariable<MatchPhase>(MatchPhase.Lobby);
+        public readonly NetworkVariable<float> MatchCountdownRemaining = new NetworkVariable<float>(0f);
         public readonly NetworkVariable<float> MatchTimeRemaining = new NetworkVariable<float>(300f);
         public readonly NetworkVariable<int> RedScore = new NetworkVariable<int>(0);
         public readonly NetworkVariable<int> BlueScore = new NetworkVariable<int>(0);
@@ -48,11 +52,35 @@ namespace MageArena.Multiplayer
         private readonly Dictionary<ulong, Dictionary<ulong, float>> _recentAttackers = new Dictionary<ulong, Dictionary<ulong, float>>();
         // Server-side CTF death escalation counter per player (resets when own flag is stolen or any team scores)
         private readonly Dictionary<ulong, int> _ctfDeathsSinceReset = new Dictionary<ulong, int>();
+        // Server-side King of the Hill fractional point accumulators per player
+        private readonly Dictionary<ulong, float> _kothScoreAccum = new Dictionary<ulong, float>();
         private const float AssistWindowSeconds = 8.0f;
+        private const float FlagVoiceCooldownSeconds = 3.5f;
         private float _pingUpdateTimer;
         private bool _spawnedPlayersForScene;
+        private bool _firstBloodAnnounced;
+        private float _lastRedFlagVoiceTime = -99f;
+        private float _lastBlueFlagVoiceTime = -99f;
 
-        public string ActiveTargetSceneName => GameMode.Value == GameModeType.CaptureTheFlag ? ctfSceneName : arenaSceneName;
+        private const byte AudienceEveryone = 0;
+        private const byte AudienceSingleClient = 1;
+        private const byte AudienceTeam = 2;
+
+        public string ActiveTargetSceneName
+        {
+            get
+            {
+                string clubScene = string.IsNullOrEmpty(nightClubSceneName) ? "NightClubArenaScene" : nightClubSceneName;
+                string ffaScene = string.IsNullOrEmpty(arenaSceneName) ? "NordicFortressScene" : arenaSceneName;
+                string ctfScene = string.IsNullOrEmpty(ctfSceneName) ? "CTF" : ctfSceneName;
+                if (GameMode.Value == GameModeType.CaptureTheFlag) return ctfScene;
+                if (GameMode.Value == GameModeType.KingOfTheHill) return clubScene;
+                return FfaMapIndex.Value == 1 ? clubScene : ffaScene;
+            }
+        }
+
+        public bool ShouldUseMatchStartCountdown =>
+            GameMode.Value == GameModeType.CaptureTheFlag || GameMode.Value == GameModeType.KingOfTheHill;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
         private static void ResetStatics()
@@ -71,9 +99,10 @@ namespace MageArena.Multiplayer
             networkPlayerPrefab = prefab;
         }
 
-        public void ConfigureLobbyOnServer(GameModeType mode, int durationSeconds, int scoreLimit, int maxPlayers, string hostIp, ushort port)
+        public void ConfigureLobbyOnServer(GameModeType mode, int durationSeconds, int scoreLimit, int maxPlayers, string hostIp, ushort port, int ffaMapIndex = 0)
         {
             GameMode.Value = mode;
+            FfaMapIndex.Value = Mathf.Clamp(ffaMapIndex, 0, 1);
             MatchDurationSeconds.Value = Mathf.Clamp(durationSeconds, 60, 1800);
             KillLimit.Value = mode == GameModeType.CaptureTheFlag ? Mathf.Clamp(scoreLimit, 1, 20) : Mathf.Clamp(scoreLimit, 1, 100);
             MaxPlayers.Value = Mathf.Clamp(maxPlayers, 2, 6);
@@ -82,6 +111,9 @@ namespace MageArena.Multiplayer
             BlueScore.Value = 0;
             RedFlagAway.Value = false;
             BlueFlagAway.Value = false;
+            _firstBloodAnnounced = false;
+            _lastRedFlagVoiceTime = -99f;
+            _lastBlueFlagVoiceTime = -99f;
             Phase.Value = MatchPhase.Lobby;
             WinnerName.Value = new FixedString32Bytes("");
             HostIpDisplay.Value = new FixedString32Bytes(string.IsNullOrEmpty(hostIp) ? "127.0.0.1" : hostIp);
@@ -94,6 +126,7 @@ namespace MageArena.Multiplayer
             Players.OnListChanged += HandlePlayersListChanged;
             Phase.OnValueChanged += HandlePhaseChanged;
             GameMode.OnValueChanged += HandleGameModeChanged;
+            FfaMapIndex.OnValueChanged += HandleConfigChanged;
             MatchDurationSeconds.OnValueChanged += HandleConfigChanged;
             KillLimit.OnValueChanged += HandleConfigChanged;
             MaxPlayers.OnValueChanged += HandleConfigChanged;
@@ -124,6 +157,7 @@ namespace MageArena.Multiplayer
             if (Players != null) Players.OnListChanged -= HandlePlayersListChanged;
             Phase.OnValueChanged -= HandlePhaseChanged;
             GameMode.OnValueChanged -= HandleGameModeChanged;
+            FfaMapIndex.OnValueChanged -= HandleConfigChanged;
             MatchDurationSeconds.OnValueChanged -= HandleConfigChanged;
             KillLimit.OnValueChanged -= HandleConfigChanged;
             MaxPlayers.OnValueChanged -= HandleConfigChanged;
@@ -155,14 +189,66 @@ namespace MageArena.Multiplayer
                 UpdateAllPingsServer();
             }
 
-            // Countdown match timer during active match
-            if (Phase.Value == MatchPhase.Playing)
+            // Countdown pre-match flythrough timer first (only after scene finished loading!), then tick live match clock
+            if (Phase.Value == MatchPhase.Playing && _spawnedPlayersForScene)
             {
+                if (MatchCountdownRemaining.Value > 0f)
+                {
+                    MatchCountdownRemaining.Value = Mathf.Max(0f, MatchCountdownRemaining.Value - Time.deltaTime);
+                    return;
+                }
+
+                if (GameMode.Value == GameModeType.KingOfTheHill)
+                {
+                    TickKothScoringServer(Time.deltaTime);
+                }
+
                 float next = Mathf.Max(0f, MatchTimeRemaining.Value - Time.deltaTime);
                 MatchTimeRemaining.Value = next;
                 if (next <= 0f)
                 {
                     FinishMatchServer();
+                }
+            }
+        }
+
+        private void TickKothScoringServer(float dt)
+        {
+            if (Players == null || Players.Count == 0 || dt <= 0f) return;
+
+            var zone = ClubKothZone.Instance;
+            var clubAudio = ClubAudioSystem.Instance;
+            var netPlayers = FindObjectsByType<NetworkPlayerController>(FindObjectsInactive.Exclude);
+
+            for (int i = 0; i < Players.Count; i++)
+            {
+                var p = Players[i];
+                NetworkPlayerController npc = null;
+                for (int j = 0; j < netPlayers.Length; j++)
+                {
+                    if (netPlayers[j] != null && netPlayers[j].IsSpawned && netPlayers[j].OwnerClientId == p.ClientId)
+                    {
+                        npc = netPlayers[j];
+                        break;
+                    }
+                }
+
+                bool isAlive = npc != null && !npc.IsDead.Value;
+                bool isDj = isAlive && ((clubAudio != null && clubAudio.ActiveDjClientId == p.ClientId) || npc.NetIsDjing.Value);
+                bool isInsideClub = isAlive && (isDj || (zone != null && zone.IsPointInsideClub(npc.transform.position)));
+
+                float rate = ClubKothZone.ComputeKothRatePerSecond(isAlive, isInsideClub, isDj);
+                if (rate <= 0f) continue;
+
+                _kothScoreAccum.TryGetValue(p.ClientId, out float accum);
+                accum += rate * dt;
+                _kothScoreAccum[p.ClientId] = accum;
+
+                int whole = Mathf.FloorToInt(accum);
+                if (whole != p.Score)
+                {
+                    p.Score = whole;
+                    Players[i] = p;
                 }
             }
         }
@@ -208,14 +294,25 @@ namespace MageArena.Multiplayer
 
         private void HandleClientDisconnectedServer(ulong clientId)
         {
+            ClubAudioSystem.Instance?.ForceReleaseDjIfClientServer(clientId);
+
             if (CtfFlagManager.Instance != null)
             {
                 Vector3 dropPos = Vector3.zero;
-                foreach (var pl in FindObjectsByType<NetworkPlayerController>())
+                foreach (var pl in FindObjectsByType<NetworkPlayerController>(FindObjectsInactive.Exclude))
                 {
                     if (pl.OwnerClientId == clientId) { dropPos = pl.transform.position; break; }
                 }
                 CtfFlagManager.Instance.DropFlagOnDeathServer(clientId, dropPos);
+            }
+
+            // Release any living player who was being held via Telekinesis by the disconnected client
+            foreach (var pl in FindObjectsByType<NetworkPlayerController>(FindObjectsInactive.Exclude))
+            {
+                if (pl != null && pl.OwnerClientId != clientId)
+                {
+                    pl.ForceReleaseTelekinesisIfHeldByServer(clientId);
+                }
             }
 
             for (int i = Players.Count - 1; i >= 0; i--)
@@ -228,6 +325,7 @@ namespace MageArena.Multiplayer
             }
             _recentAttackers.Remove(clientId);
             _ctfDeathsSinceReset.Remove(clientId);
+            _kothScoreAccum.Remove(clientId);
         }
 
         private void RegisterOrUpdatePlayer(ulong clientId, string rawName, bool isHost)
@@ -255,6 +353,7 @@ namespace MageArena.Multiplayer
                 Kills = 0,
                 Deaths = 0,
                 Assists = 0,
+                Score = 0,
                 PingMs = 0,
                 SpawnSlot = slot,
                 Team = autoTeam
@@ -384,13 +483,18 @@ namespace MageArena.Multiplayer
 
             _recentAttackers.Clear();
             _ctfDeathsSinceReset.Clear();
+            _kothScoreAccum.Clear();
             _spawnedPlayersForScene = false;
+            _firstBloodAnnounced = false;
+            _lastRedFlagVoiceTime = -99f;
+            _lastBlueFlagVoiceTime = -99f;
             for (int i = 0; i < Players.Count; i++)
             {
                 var p = Players[i];
                 p.Kills = 0;
                 p.Deaths = 0;
                 p.Assists = 0;
+                p.Score = 0;
                 if (GameMode.Value == GameModeType.CaptureTheFlag && p.Team == TeamId.None)
                 {
                     p.Team = PickBalancedTeam();
@@ -402,6 +506,9 @@ namespace MageArena.Multiplayer
             BlueScore.Value = 0;
             RedFlagAway.Value = false;
             BlueFlagAway.Value = false;
+            MatchCountdownRemaining.Value = ShouldUseMatchStartCountdown
+                ? MatchStartCountdownController.TotalMatchStartSeconds
+                : 0f;
             MatchTimeRemaining.Value = MatchDurationSeconds.Value;
             WinnerName.Value = new FixedString32Bytes("");
             Phase.Value = MatchPhase.Playing;
@@ -414,6 +521,11 @@ namespace MageArena.Multiplayer
             if (!IsServer || sceneName != ActiveTargetSceneName || _spawnedPlayersForScene) return;
             _spawnedPlayersForScene = true;
 
+            if (ShouldUseMatchStartCountdown)
+            {
+                // Start the full 11.0s multi-shot map flythrough + final-3s player camera countdown cleanly once every player has loaded the map!
+                MatchCountdownRemaining.Value = MatchStartCountdownController.TotalMatchStartSeconds;
+            }
             SpawnAllMatchPlayersServer();
         }
 
@@ -628,8 +740,42 @@ namespace MageArena.Multiplayer
         }
 
         /// <summary>
+        /// Called whenever a player picks up the enemy team's flag (from base OR dropped on the ground):
+        /// - Marks stolenTeam's flag away (granting +10% team speed buff & 3s respawn reset!).
+        /// - Broadcasts "-флаг" to the robbed team and "+флаг" to the taking team!
+        /// </summary>
+        public void OnTeamFlagPickedUpServer(TeamId takingTeam, TeamId stolenTeam, bool wasAtBase)
+        {
+            if (!IsServer) return;
+
+            if (wasAtBase)
+            {
+                OnTeamFlagStolenServer(stolenTeam);
+            }
+            else
+            {
+                if (stolenTeam == TeamId.Red) RedFlagAway.Value = true;
+                else if (stolenTeam == TeamId.Blue) BlueFlagAway.Value = true;
+            }
+
+            float now = Time.time;
+            float lastTime = stolenTeam == TeamId.Red ? _lastRedFlagVoiceTime : _lastBlueFlagVoiceTime;
+            if (wasAtBase || (now - lastTime) >= FlagVoiceCooldownSeconds)
+            {
+                if (stolenTeam == TeamId.Red) _lastRedFlagVoiceTime = now;
+                else if (stolenTeam == TeamId.Blue) _lastBlueFlagVoiceTime = now;
+
+                // Rule 8: "-флаг" to the entire team whose flag was taken
+                PlayAnnouncerLineClientRpc((byte)AnnouncerLine.FlagStolenEnemy, AudienceTeam, 0, (byte)stolenTeam);
+                // Rule 9: "+флаг" to the entire team that picked up the enemy flag
+                PlayAnnouncerLineClientRpc((byte)AnnouncerLine.FlagTakenAlly, AudienceTeam, 0, (byte)takingTeam);
+            }
+        }
+
+        /// <summary>
         /// Called when a team's flag is stolen from its base:
-        /// Immediately resets that team's respawn cooldowns to 3s (including currently dead players!).
+        /// Immediately resets that team's respawn cooldowns to 3s (including currently dead players!)
+        /// and enables the +10% movement speed bonus for all members of stolenTeam.
         /// </summary>
         public void OnTeamFlagStolenServer(TeamId stolenTeam)
         {
@@ -745,7 +891,105 @@ namespace MageArena.Multiplayer
             if (hitKillLimit)
             {
                 FinishMatchServer();
+                return;
             }
+
+            // Do not play announcer voice lines on "Хижина Кобейна" (King of the Hill)!
+            if (GameMode.Value != GameModeType.KingOfTheHill)
+            {
+                DispatchKillAnnouncerServer(victimClientId, killerClientId);
+            }
+        }
+
+        private void DispatchKillAnnouncerServer(ulong victimClientId, ulong killerClientId)
+        {
+            // Rule 6: Suicide -> plays "самоубийство" ONLY for the player who killed themselves
+            if (killerClientId == victimClientId)
+            {
+                PlayAnnouncerLineClientRpc((byte)AnnouncerLine.Suicide, AudienceSingleClient, victimClientId, 0);
+                return;
+            }
+
+            TeamId victimTeam = TryGetPlayer(victimClientId, out var vData) ? vData.Team : TeamId.None;
+            TeamId killerTeam = TryGetPlayer(killerClientId, out var kData) ? kData.Team : TeamId.None;
+            bool isFriendlyFire = GameMode.Value == GameModeType.CaptureTheFlag
+                && killerTeam != TeamId.None
+                && killerTeam == victimTeam;
+
+            // Rule 7: Friendly Fire -> plays "френдли фаер" ONLY for the killer (+ 20% death roll for victim)
+            if (isFriendlyFire)
+            {
+                PlayAnnouncerLineClientRpc((byte)AnnouncerLine.FriendlyFire, AudienceSingleClient, killerClientId, 0);
+                if (UnityEngine.Random.value < 0.20f)
+                {
+                    var deathLine = MatchAnnouncerAudio.PickRandomDeathLine();
+                    PlayAnnouncerLineClientRpc((byte)deathLine, AudienceSingleClient, victimClientId, 0);
+                }
+                return;
+            }
+
+            // Rule 3: First Blood -> plays "first blood" for ALL players on the first enemy kill of the match
+            if (!_firstBloodAnnounced)
+            {
+                _firstBloodAnnounced = true;
+                PlayAnnouncerLineClientRpc((byte)AnnouncerLine.FirstBlood, AudienceEveryone, 0, 0);
+                return;
+            }
+
+            // Rule 4: Enemy Kill (excluding First Blood) -> 20% chance for killer's team (or killer in FFA)
+            if (UnityEngine.Random.value < 0.20f)
+            {
+                var killLine = MatchAnnouncerAudio.PickRandomKillLine();
+                if (GameMode.Value == GameModeType.CaptureTheFlag && killerTeam != TeamId.None)
+                {
+                    PlayAnnouncerLineClientRpc((byte)killLine, AudienceTeam, 0, (byte)killerTeam);
+                }
+                else
+                {
+                    PlayAnnouncerLineClientRpc((byte)killLine, AudienceSingleClient, killerClientId, 0);
+                }
+            }
+
+            // Rule 5: Player Death -> 20% chance ONLY for the dying player
+            if (UnityEngine.Random.value < 0.20f)
+            {
+                var deathLine = MatchAnnouncerAudio.PickRandomDeathLine();
+                PlayAnnouncerLineClientRpc((byte)deathLine, AudienceSingleClient, victimClientId, 0);
+            }
+        }
+
+        [Rpc(SendTo.Everyone)]
+        private void PlayAnnouncerLineClientRpc(byte lineByte, byte audienceMode, ulong targetClientId, byte targetTeamByte)
+        {
+            var line = (AnnouncerLine)lineByte;
+            if (line == AnnouncerLine.None) return;
+
+            if (audienceMode == AudienceSingleClient)
+            {
+                if (NetworkManager.Singleton == null || NetworkManager.Singleton.LocalClientId != targetClientId) return;
+            }
+            else if (audienceMode == AudienceTeam)
+            {
+                TeamId requiredTeam = (TeamId)targetTeamByte;
+                if (requiredTeam == TeamId.None) return;
+
+                TeamId localTeam = TeamId.None;
+                ulong localId = NetworkManager.Singleton != null ? NetworkManager.Singleton.LocalClientId : ulong.MaxValue;
+                if (TryGetPlayer(localId, out var localData))
+                {
+                    localTeam = localData.Team;
+                }
+                else
+                {
+                    var localObj = NetworkManager.Singleton?.LocalClient?.PlayerObject;
+                    var localPlayer = localObj != null ? localObj.GetComponent<NetworkPlayerController>() : null;
+                    if (localPlayer != null) localTeam = localPlayer.Team;
+                }
+
+                if (localTeam != requiredTeam) return;
+            }
+
+            MatchAnnouncerAudio.Play(line);
         }
 
         private void FinishMatchServer()
@@ -758,6 +1002,12 @@ namespace MageArena.Multiplayer
                 if (RedScore.Value > BlueScore.Value) winner = "КРАСНАЯ КОМАНДА";
                 else if (BlueScore.Value > RedScore.Value) winner = "СИНЯЯ КОМАНДА";
                 else winner = "Ничья";
+            }
+            else if (GameMode.Value == GameModeType.KingOfTheHill)
+            {
+                var kothSnapshot = new List<NetworkPlayerData>(Players.Count);
+                for (int i = 0; i < Players.Count; i++) kothSnapshot.Add(Players[i]);
+                winner = ClubKothZone.SelectKothWinnerName(kothSnapshot);
             }
             else
             {
@@ -777,6 +1027,12 @@ namespace MageArena.Multiplayer
 
             WinnerName.Value = new FixedString32Bytes(winner);
             Phase.Value = MatchPhase.MatchOver;
+
+            // Rule 2: Match End -> plays "конец матча" for ALL players (disabled on KotH / Хижина Кобейна!)
+            if (GameMode.Value != GameModeType.KingOfTheHill)
+            {
+                PlayAnnouncerLineClientRpc((byte)AnnouncerLine.MatchEnd, AudienceEveryone, 0, 0);
+            }
         }
     }
 }

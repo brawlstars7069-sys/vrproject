@@ -23,7 +23,11 @@ namespace MageArena.Visuals
         CastWaveSweep,
         CastVortexSwirl,
         CastHealBlessing,
-        CastIncinerateClap
+        CastIncinerateClap,
+        TelekinesisThrow,
+        TelekinesisRelease,
+        TelekinesisSelf,
+        TelekinesisBreak
     }
 
     /// <summary>
@@ -200,6 +204,10 @@ namespace MageArena.Visuals
         private float _airBlend;
         private float _mantleBlend;
         private float _channelBlend;
+        private float _tkHoldBlend;
+        private float _tkFlailBlend;
+        private float _stunBlend;
+        private float _djBlend;
         private float _bobPhase;
         private float _mantleProgress;
         private bool _wasGrounded = true;
@@ -252,6 +260,19 @@ namespace MageArena.Visuals
                 spellCaster.OnElementAdded += HandleElementAdded;
                 spellCaster.OnSpellCast += HandleSpellCast;
                 spellCaster.OnMeleeAttack += HandleMeleeAttack;
+                if (spellCaster.Telekinesis != null)
+                {
+                    spellCaster.Telekinesis.OnTelekinesisAnim += HandleTelekinesisAnim;
+                }
+            }
+        }
+
+        private void Start()
+        {
+            if (spellCaster != null && spellCaster.Telekinesis != null)
+            {
+                spellCaster.Telekinesis.OnTelekinesisAnim -= HandleTelekinesisAnim;
+                spellCaster.Telekinesis.OnTelekinesisAnim += HandleTelekinesisAnim;
             }
         }
 
@@ -262,6 +283,41 @@ namespace MageArena.Visuals
                 spellCaster.OnElementAdded -= HandleElementAdded;
                 spellCaster.OnSpellCast -= HandleSpellCast;
                 spellCaster.OnMeleeAttack -= HandleMeleeAttack;
+                if (spellCaster.Telekinesis != null)
+                {
+                    spellCaster.Telekinesis.OnTelekinesisAnim -= HandleTelekinesisAnim;
+                }
+            }
+        }
+
+        private void HandleTelekinesisAnim(TelekinesisAnimAction action)
+        {
+            switch (action)
+            {
+                case TelekinesisAnimAction.ThrowLaunch:
+                    _activeAction = FpsCastAnimType.TelekinesisThrow;
+                    _actionDuration = 0.44f;
+                    _actionTimer = _actionDuration;
+                    _recoilVel += new Vector3(0f, 0.05f, -0.24f);
+                    break;
+                case TelekinesisAnimAction.ReleasePlayer:
+                    _activeAction = FpsCastAnimType.TelekinesisRelease;
+                    _actionDuration = 0.36f;
+                    _actionTimer = _actionDuration;
+                    _recoilVel += new Vector3(0f, 0.02f, -0.08f);
+                    break;
+                case TelekinesisAnimAction.SelfLevitate:
+                    _activeAction = FpsCastAnimType.TelekinesisSelf;
+                    _actionDuration = 0.50f;
+                    _actionTimer = _actionDuration;
+                    _recoilVel += new Vector3(0f, 0.09f, -0.10f);
+                    break;
+                case TelekinesisAnimAction.CounterBreak:
+                    _activeAction = FpsCastAnimType.TelekinesisBreak;
+                    _actionDuration = 0.48f;
+                    _actionTimer = _actionDuration;
+                    _recoilVel += new Vector3(0f, 0.04f, -0.22f);
+                    break;
             }
         }
 
@@ -745,7 +801,8 @@ namespace MageArena.Visuals
                     }
                 }
             }
-            bool showOrbs = visible && !_isCarryingFlag && (movement == null || movement.Emotes.Pose.Weight < .05f);
+            bool isDj = movement != null && movement.IsDjing;
+            bool showOrbs = visible && !_isCarryingFlag && !isDj && (movement == null || movement.Emotes.Pose.Weight < .05f);
             if (_orbRingRoot != null && _orbRingRoot.gameObject.activeSelf != showOrbs)
             {
                 _orbRingRoot.gameObject.SetActive(showOrbs);
@@ -783,6 +840,70 @@ namespace MageArena.Visuals
             if (_channelBlend > 0.005f)
             {
                 ApplyChannelOverlay(ref targetL, ref targetR, _channelBlend);
+            }
+
+            // 4b. Telekinesis (113) Active Psychic Hold overlay (outstretched gripping right hand + stabilizing left palm!)
+            if (_tkHoldBlend > 0.005f)
+            {
+                ApplyTelekinesisHoldOverlay(ref targetL, ref targetR, ref rootOffset, _tkHoldBlend);
+            }
+
+            // 4c. Mid-air flailing hands overlay (full flailing while 113 RMB self-levitating; lighter sway when held by enemy so casting/punching feels clear!)
+            if (_tkFlailBlend > 0.005f && _activeAction == FpsCastAnimType.None)
+            {
+                ApplyTelekinesisFlailOverlay(ref targetL, ref targetR, ref rootOffset, ref rootEuler, _tkFlailBlend);
+            }
+
+            // 4d. Stunned dizzy swaying hands overlay
+            if (_stunBlend > 0.005f)
+            {
+                ApplyStunOverlay(ref targetL, ref targetR, ref rootOffset, ref rootEuler, _stunBlend);
+            }
+
+            // 4e. Night Club DJ Booth 1P pose (right hand mixing down on decks, left hand raised up pumping to the beat!)
+            if (_djBlend > 0.005f)
+            {
+                float t = Time.time;
+                float beat = Mathf.Pow(0.5f + 0.5f * Mathf.Sin(t * 12.6f), 1.4f);
+                float scratch = Mathf.Sin(t * 7.2f);
+                ArmPose djL = new ArmPose
+                {
+                    uaForward = 44f,
+                    uaPitch = -36f - beat * 12f,
+                    uaRoll = -16f,
+                    faBend = 34f,
+                    faPitch = 36f + beat * 14f,
+                    supination = 64f,
+                    wristPitch = 14f,
+                    wristYaw = -10f,
+                    thumbCurl = 0.25f,
+                    indexCurl = 0.18f,
+                    middleCurl = 0.22f,
+                    ringCurl = 0.28f,
+                    pinkyCurl = 0.30f,
+                    fingerSpread = 0.45f
+                };
+                ArmPose djR = new ArmPose
+                {
+                    uaForward = 52f,
+                    uaPitch = 28f,
+                    uaRoll = 8f,
+                    faBend = 38f,
+                    faPitch = -20f,
+                    supination = -18f,
+                    wristPitch = -12f,
+                    wristYaw = scratch * 12f,
+                    thumbCurl = 0.35f,
+                    indexCurl = 0.38f,
+                    middleCurl = 0.42f,
+                    ringCurl = 0.48f,
+                    pinkyCurl = 0.52f,
+                    fingerSpread = 0.18f
+                };
+                targetL = ArmPose.Lerp(targetL, djL, _djBlend);
+                targetR = ArmPose.Lerp(targetR, djR, _djBlend);
+                rootOffset += new Vector3(0f, -0.025f + beat * 0.016f, 0.02f) * _djBlend;
+                rootEuler += new Vector3(beat * 2.2f, 0f, Mathf.Sin(t * 6.3f) * 1.4f) * _djBlend;
             }
 
             // 5. Active Melee / Spell Cast action overlay with smooth anticipation & follow-through
@@ -924,6 +1045,23 @@ namespace MageArena.Visuals
 
             bool isChannel = spellCaster != null && spellCaster.IsChannelingSteam;
             _channelBlend = Mathf.MoveTowards(_channelBlend, isChannel ? 1f : 0f, dt * 8.0f);
+
+            bool isTkHold = spellCaster != null && spellCaster.IsHoldingTelekinesis;
+            _tkHoldBlend = Mathf.MoveTowards(_tkHoldBlend, isTkHold ? 1f : 0f, dt * 10.0f);
+
+            float targetFlail = 0f;
+            if (movement != null)
+            {
+                if (movement.IsTelekinesisSelfLevitating) targetFlail = 1.0f;
+                else if (movement.IsTelekinesisHeld) targetFlail = 0.45f;
+            }
+            _tkFlailBlend = Mathf.MoveTowards(_tkFlailBlend, targetFlail, dt * 8.5f);
+
+            bool isPureStun = movement != null && movement.IsPureStunned;
+            _stunBlend = Mathf.MoveTowards(_stunBlend, isPureStun ? 1f : 0f, dt * 9.0f);
+
+            bool isDjing = movement != null && movement.IsDjing;
+            _djBlend = Mathf.MoveTowards(_djBlend, isDjing ? 1f : 0f, dt * 8.5f);
 
             MovementState st = movement != null ? movement.CurrentState : MovementState.Idle;
             float speed = movement != null ? movement.HorizontalSpeed : 0f;
@@ -1224,6 +1362,133 @@ namespace MageArena.Visuals
 
             L = ArmPose.Lerp(L, chanL, weight);
             R = ArmPose.Lerp(R, chanR, weight);
+        }
+
+        private void ApplyTelekinesisHoldOverlay(ref ArmPose L, ref ArmPose R, ref Vector3 rootOffset, float weight)
+        {
+            float pulse = Mathf.Sin(Time.time * 5.2f);
+            float micro = Mathf.Cos(Time.time * 14f) * 1.1f;
+
+            // Right hand reaches forward with clawed telekinetic grip levitating the target!
+            ArmPose gripR = new ArmPose
+            {
+                uaForward = 80f + micro,
+                uaPitch = 16f + pulse * 3.5f,
+                uaRoll = -4f,
+                faBend = 20f,
+                faPitch = 28f,
+                supination = 62f + pulse * 6f,
+                wristPitch = 18f,
+                wristYaw = -6f,
+                thumbCurl = 0.42f,
+                indexCurl = 0.46f + pulse * 0.06f,
+                middleCurl = 0.50f + pulse * 0.06f,
+                ringCurl = 0.56f,
+                pinkyCurl = 0.60f,
+                fingerSpread = 0.55f
+            };
+
+            // Left hand poised lower-forward channeling arcane stabilizer energy
+            ArmPose stabL = new ArmPose
+            {
+                uaForward = 66f - micro * 0.6f,
+                uaPitch = 6f - pulse * 2.5f,
+                uaRoll = 8f,
+                faBend = 38f,
+                faPitch = 20f,
+                supination = 132f,
+                wristPitch = 12f,
+                wristYaw = 6f,
+                thumbCurl = 0.16f,
+                indexCurl = 0.14f,
+                middleCurl = 0.18f,
+                ringCurl = 0.22f,
+                pinkyCurl = 0.26f,
+                fingerSpread = 0.48f
+            };
+
+            L = ArmPose.Lerp(L, stabL, weight);
+            R = ArmPose.Lerp(R, gripR, weight);
+            rootOffset.z += (0.035f + pulse * 0.008f) * weight;
+            rootOffset.y += (pulse * 0.007f) * weight;
+        }
+
+        private void ApplyTelekinesisFlailOverlay(ref ArmPose L, ref ArmPose R, ref Vector3 rootOffset, ref Vector3 rootEuler, float weight)
+        {
+            float t = Time.time;
+            float waveL = Mathf.Sin(t * 9.5f);
+            float waveR = Mathf.Sin(t * 9.5f + 2.4f);
+
+            ArmPose flailL = new ArmPose
+            {
+                uaForward = 62f + waveL * 14f,
+                uaPitch = 16f + waveL * 18f,
+                uaRoll = -14f + Mathf.Cos(t * 7.5f) * 12f,
+                faBend = 34f - waveL * 14f,
+                faPitch = 24f + waveL * 14f,
+                supination = 72f + waveL * 24f,
+                wristPitch = 14f + waveL * 16f,
+                wristYaw = -8f,
+                thumbCurl = 0.14f,
+                indexCurl = 0.12f,
+                middleCurl = 0.15f,
+                ringCurl = 0.18f,
+                pinkyCurl = 0.20f,
+                fingerSpread = 0.85f
+            };
+
+            ArmPose flailR = new ArmPose
+            {
+                uaForward = 62f + waveR * 14f,
+                uaPitch = 16f + waveR * 18f,
+                uaRoll = -14f + Mathf.Sin(t * 7.5f) * 12f,
+                faBend = 34f - waveR * 14f,
+                faPitch = 24f + waveR * 14f,
+                supination = 72f + waveR * 24f,
+                wristPitch = 14f + waveR * 16f,
+                wristYaw = -8f,
+                thumbCurl = 0.14f,
+                indexCurl = 0.12f,
+                middleCurl = 0.15f,
+                ringCurl = 0.18f,
+                pinkyCurl = 0.20f,
+                fingerSpread = 0.85f
+            };
+
+            L = ArmPose.Lerp(L, flailL, weight);
+            R = ArmPose.Lerp(R, flailR, weight);
+            rootOffset += new Vector3(Mathf.Sin(t * 5.2f) * 0.026f, Mathf.Cos(t * 6.8f) * 0.024f, 0f) * weight;
+            rootEuler += new Vector3(Mathf.Sin(t * 4.8f) * 4.5f, 0f, Mathf.Cos(t * 5.6f) * 6.0f) * weight;
+        }
+
+        private void ApplyStunOverlay(ref ArmPose L, ref ArmPose R, ref Vector3 rootOffset, ref Vector3 rootEuler, float weight)
+        {
+            float t = Time.time;
+            float sway = Mathf.Sin(t * 6.5f);
+            float nod = Mathf.Cos(t * 4.8f);
+
+            ArmPose dizzy = new ArmPose
+            {
+                uaForward = 54f + sway * 6f,
+                uaPitch = -10f + nod * 8f,
+                uaRoll = 12f,
+                faBend = 54f,
+                faPitch = 18f + nod * 8f,
+                supination = 104f + sway * 14f,
+                wristPitch = -6f + sway * 10f,
+                wristYaw = 0f,
+                thumbCurl = 0.35f,
+                indexCurl = 0.32f,
+                middleCurl = 0.38f,
+                ringCurl = 0.44f,
+                pinkyCurl = 0.48f,
+                fingerSpread = 0.35f
+            };
+
+            L = ArmPose.Lerp(L, dizzy, weight);
+            R = ArmPose.Lerp(R, dizzy, weight);
+            rootOffset += new Vector3(sway * 0.022f, -0.045f + nod * 0.015f, -0.02f) * weight;
+            rootEuler += new Vector3(5.5f + nod * 3.5f, sway * 4.5f, sway * 7.5f) * weight;
         }
 
         private void ApplyActionOverlay(
@@ -1921,6 +2186,120 @@ namespace MageArena.Visuals
                     L = ArmPose.Lerp(L, recoilPose, blastOut * 0.85f);
                     R = ArmPose.Lerp(R, recoilPose, blastOut * 0.85f);
                     rootOffset.z += clap * 0.065f - spread * 0.025f - blastOut * 0.04f;
+                    break;
+                }
+
+                case FpsCastAnimType.TelekinesisThrow:
+                {
+                    // Explosive double-palm telekinetic launch push!
+                    float pullback = EvalSmoothBell(t, 0.0f, 0.14f, 0.28f);
+                    float thrust = EvalSnappyBell(t, 0.14f, 0.36f, 1.0f);
+
+                    ArmPose pushPose = new ArmPose
+                    {
+                        uaForward = 88f,
+                        uaPitch = 20f,
+                        uaRoll = -4f,
+                        faBend = 10f,
+                        faPitch = 32f,
+                        supination = 46f,
+                        wristPitch = 42f,
+                        wristYaw = -4f,
+                        thumbCurl = 0.04f,
+                        indexCurl = 0.02f,
+                        middleCurl = 0.04f,
+                        ringCurl = 0.06f,
+                        pinkyCurl = 0.08f,
+                        fingerSpread = 0.85f
+                    };
+
+                    L.uaForward -= pullback * 12f;
+                    R.uaForward -= pullback * 12f;
+                    L = ArmPose.Lerp(L, pushPose, thrust);
+                    R = ArmPose.Lerp(R, pushPose, thrust);
+                    rootOffset.z += thrust * 0.11f - pullback * 0.03f;
+                    rootOffset.y += thrust * 0.02f;
+                    break;
+                }
+
+                case FpsCastAnimType.TelekinesisRelease:
+                {
+                    // Graceful open-palm release for a living player
+                    float open = EvalSmoothBell(t, 0.0f, 0.35f, 1.0f);
+                    ArmPose relPose = new ArmPose
+                    {
+                        uaForward = 72f,
+                        uaPitch = 10f,
+                        uaRoll = -10f,
+                        faBend = 26f,
+                        faPitch = 20f,
+                        supination = 122f,
+                        wristPitch = 14f,
+                        wristYaw = -12f,
+                        thumbCurl = 0.04f,
+                        indexCurl = 0.04f,
+                        middleCurl = 0.06f,
+                        ringCurl = 0.08f,
+                        pinkyCurl = 0.10f,
+                        fingerSpread = 0.78f
+                    };
+                    R = ArmPose.Lerp(R, relPose, open);
+                    rootOffset.z += open * 0.03f;
+                    break;
+                }
+
+                case FpsCastAnimType.TelekinesisSelf:
+                {
+                    // Twin palms sweeping inward then lifting dramatically upward to initiate self-levitation!
+                    float sweepUp = EvalSmoothBell(t, 0.0f, 0.42f, 1.0f);
+                    ArmPose liftPose = new ArmPose
+                    {
+                        uaForward = 68f,
+                        uaPitch = 28f,
+                        uaRoll = -12f,
+                        faBend = 28f,
+                        faPitch = 34f,
+                        supination = 148f,
+                        wristPitch = -8f,
+                        wristYaw = -8f,
+                        thumbCurl = 0.06f,
+                        indexCurl = 0.04f,
+                        middleCurl = 0.06f,
+                        ringCurl = 0.08f,
+                        pinkyCurl = 0.10f,
+                        fingerSpread = 0.80f
+                    };
+                    L = ArmPose.Lerp(L, liftPose, sweepUp);
+                    R = ArmPose.Lerp(R, liftPose, sweepUp);
+                    rootOffset.y += sweepUp * 0.055f;
+                    break;
+                }
+
+                case FpsCastAnimType.TelekinesisBreak:
+                {
+                    // Sharp outward psychic shockwave snap shattering an enemy's Telekinesis hold!
+                    float snap = EvalSnappyBell(t, 0.0f, 0.28f, 1.0f);
+                    ArmPose breakPose = new ArmPose
+                    {
+                        uaForward = 42f,
+                        uaPitch = 14f,
+                        uaRoll = -24f,
+                        faBend = 18f,
+                        faPitch = 24f,
+                        supination = 52f,
+                        wristPitch = 30f,
+                        wristYaw = -22f,
+                        thumbCurl = 0.02f,
+                        indexCurl = 0.02f,
+                        middleCurl = 0.02f,
+                        ringCurl = 0.04f,
+                        pinkyCurl = 0.06f,
+                        fingerSpread = 0.96f
+                    };
+                    L = ArmPose.Lerp(L, breakPose, snap);
+                    R = ArmPose.Lerp(R, breakPose, snap);
+                    rootOffset.z += snap * 0.065f;
+                    rootEuler.x -= snap * 4.5f;
                     break;
                 }
             }

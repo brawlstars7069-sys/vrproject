@@ -114,6 +114,18 @@ namespace MageArena.Movement
         private float _screenShakeIntensity;
         private Vector3 _externalPullVelocity;
 
+        // Telekinesis (113) held-by-enemy & RMB self-levitation state
+        private bool _isTelekinesisHeld;
+        private ulong _telekinesisHolderClientId = ulong.MaxValue;
+        private Vector3 _telekinesisHoldTargetPos;
+        private float _telekinesisHoldTimeout;
+        private float _selfLevitateTimer;
+        private float _selfLevitateRetargetTimer;
+        private Vector3 _selfLevitateDesiredVel;
+        private Vector3 _selfLevitateCurrentVel;
+        private float _selfLevitateDesiredHeight;
+        private GameObject _selfLevitateVfx;
+
         public MovementState CurrentState { get; private set; } = MovementState.Idle;
         public float HorizontalSpeed => new Vector3(_horizontalVelocity.x, 0f, _horizontalVelocity.z).magnitude;
         public Vector2 LocalHorizontalVelocity => new Vector2(Vector3.Dot(_horizontalVelocity, transform.right), Vector3.Dot(_horizontalVelocity, transform.forward));
@@ -123,7 +135,15 @@ namespace MageArena.Movement
         public bool IsMantling => _isMantling;
         public float MantleNormalizedProgress => _isMantling ? Mathf.Clamp01(_mantleTimer / Mathf.Max(0.05f, _activeMantleDuration)) : 0f;
         public bool IsStunned => _stunTimer > 0f || _tornadoLiftTimer > 0f;
+        public bool IsPureStunned => _stunTimer > 0f && _tornadoLiftTimer <= 0f;
         public bool IsInSelfTornado => _tornadoLiftTimer > 0f;
+        public bool IsTelekinesisHeld => _isTelekinesisHeld;
+        public ulong TelekinesisHolderClientId => _telekinesisHolderClientId;
+        public bool IsTelekinesisSelfLevitating => _selfLevitateTimer > 0f;
+        public bool IsTelekinesisAirborne => _isTelekinesisHeld || _selfLevitateTimer > 0f;
+        public bool IsMatchCountdownLocked { get; set; }
+        public bool AllowLookDuringCountdown { get; set; }
+        public bool IsDjing { get; set; }
         public bool IsCursorLocked => _cursorLocked;
         internal MageEmotes Emotes { get; } = new MageEmotes();
         public bool AllowEscapeCursorToggle { get; set; } = true;
@@ -141,6 +161,7 @@ namespace MageArena.Movement
         }
         public bool CanMantle { get; private set; }
         public float ExternalSpeedMultiplier { get; set; } = 1f;
+        public float TeamBuffSpeedMultiplier { get; set; } = 1f;
         public float SlideCooldownNormalized => slideCooldown <= 0f ? 1f : Mathf.Clamp01(1f - (_slideCooldownTimer / slideCooldown));
 
         public void ApplyVerticalLaunch(float upwardSpeed)
@@ -191,6 +212,239 @@ namespace MageArena.Movement
         public void ClearStun()
         {
             _stunTimer = 0f;
+        }
+
+        public void SetTelekinesisHeld(bool held, ulong holderClientId, Vector3 holdTargetPos)
+        {
+            if (held)
+            {
+                _isTelekinesisHeld = true;
+                _telekinesisHolderClientId = holderClientId;
+                _telekinesisHoldTargetPos = holdTargetPos;
+                _telekinesisHoldTimeout = 1.6f; // Auto-releases safely if holder disconnects or stops syncing
+                _selfLevitateTimer = 0f;
+                DestroySelfLevitateVfx();
+                _isMantling = false;
+                _isSliding = false;
+                _isDashing = false;
+                _isSprinting = false;
+                _isCrouching = false;
+                _horizontalVelocity = Vector3.zero;
+                _verticalVelocity = 0f;
+                _externalPullVelocity = Vector3.zero;
+            }
+            else if (_isTelekinesisHeld)
+            {
+                _isTelekinesisHeld = false;
+                _telekinesisHolderClientId = ulong.MaxValue;
+                _telekinesisHoldTimeout = 0f;
+                // Released cleanly IN PLACE (zero throw velocity!)
+                _horizontalVelocity = Vector3.zero;
+                _verticalVelocity = 0f;
+                _externalPullVelocity = Vector3.zero;
+                EnsureSafePlayablePosition();
+            }
+        }
+
+        public void UpdateTelekinesisHoldTarget(Vector3 holdTargetPos)
+        {
+            if (!_isTelekinesisHeld) return;
+            _telekinesisHoldTargetPos = holdTargetPos;
+            _telekinesisHoldTimeout = 1.6f;
+        }
+
+        public void StartTelekinesisSelfLevitation(float duration = 3.5f)
+        {
+            _isMantling = false;
+            _isSliding = false;
+            _isDashing = false;
+            _isSprinting = false;
+            _isCrouching = false;
+            _isTelekinesisHeld = false;
+            _telekinesisHolderClientId = ulong.MaxValue;
+            _horizontalVelocity = Vector3.zero;
+            _verticalVelocity = 0f;
+            _externalPullVelocity = Vector3.zero;
+
+            _selfLevitateTimer = Mathf.Clamp(duration, 1.5f, 6.0f);
+            _selfLevitateRetargetTimer = 0f;
+            _selfLevitateCurrentVel = Vector3.up * 4.5f;
+            PickNextSelfLevitationTarget();
+            SpawnSelfLevitateVfx();
+        }
+
+        public void CancelTelekinesisSelfLevitation()
+        {
+            if (_selfLevitateTimer <= 0f) return;
+            _selfLevitateTimer = 0f;
+            _horizontalVelocity = Vector3.ClampMagnitude(_selfLevitateCurrentVel, 3.5f);
+            _horizontalVelocity.y = 0f;
+            _verticalVelocity = Mathf.Clamp(_selfLevitateCurrentVel.y, -2f, 2f);
+            DestroySelfLevitateVfx();
+            EnsureSafePlayablePosition();
+        }
+
+        private void PickNextSelfLevitationTarget()
+        {
+            _selfLevitateRetargetTimer = Random.Range(0.42f, 0.88f);
+            float yawRad = Random.Range(0f, Mathf.PI * 2f);
+            float speed = Random.Range(4.2f, 12.2f);
+            Vector3 horizDir = new Vector3(Mathf.Cos(yawRad), 0f, Mathf.Sin(yawRad));
+
+            // Steer back toward center if getting near playable bounds edge
+            var bounds = MageArena.World.MapPlayableBounds.Instance;
+            if (bounds != null && !bounds.IsInsidePlayableXZ(transform.position + horizDir * 3.5f, 2.2f))
+            {
+                Vector3 toCenter = bounds.PlayableBounds.center - transform.position;
+                toCenter.y = 0f;
+                if (toCenter.sqrMagnitude > 0.1f)
+                {
+                    horizDir = (toCenter.normalized + Random.insideUnitSphere * 0.35f);
+                    horizDir.y = 0f;
+                    horizDir.Normalize();
+                }
+            }
+
+            float floorY = bounds != null ? bounds.SampleFloorY(transform.position) : 0f;
+            _selfLevitateDesiredHeight = floorY + Random.Range(1.45f, 4.4f);
+            float vy = Mathf.Clamp((_selfLevitateDesiredHeight - transform.position.y) * 2.8f + Random.Range(-1.8f, 2.4f), -5.5f, 6.5f);
+            _selfLevitateDesiredVel = horizDir * speed + Vector3.up * vy;
+        }
+
+        private void UpdateTelekinesisHeld()
+        {
+            _telekinesisHoldTimeout -= Time.deltaTime;
+            if (_telekinesisHoldTimeout <= 0f)
+            {
+                SetTelekinesisHeld(false, ulong.MaxValue, transform.position);
+                return;
+            }
+
+            var bounds = MageArena.World.MapPlayableBounds.Instance;
+            Vector3 safeTarget = bounds != null
+                ? bounds.ClampInsideBounds(_telekinesisHoldTargetPos, 0.75f, 0.35f, 11f)
+                : _telekinesisHoldTargetPos;
+
+            // Gentle floating bob
+            safeTarget.y += Mathf.Sin(Time.time * 4.2f) * 0.08f;
+
+            Vector3 delta = safeTarget - transform.position;
+            float dist = delta.magnitude;
+            if (dist > 0.01f && _controller != null && _controller.enabled)
+            {
+                float maxStep = Mathf.Min(dist, 22f * Time.deltaTime);
+                Vector3 move = (delta / dist) * maxStep;
+                // CharacterController.Move guarantees native collision sliding against walls, ceilings & invisible borders!
+                _controller.Move(move);
+            }
+
+            // Guarantee we stay strictly inside playable bounds
+            if (bounds != null && !bounds.IsInsidePlayable(transform.position, 0.55f))
+            {
+                EnsureSafePlayablePosition();
+            }
+
+            _horizontalVelocity = Vector3.zero;
+            _verticalVelocity = 0f;
+            CurrentState = MovementState.Air;
+        }
+
+        private void UpdateTelekinesisSelfLevitation()
+        {
+            _selfLevitateTimer -= Time.deltaTime;
+            _selfLevitateRetargetTimer -= Time.deltaTime;
+
+            if (_selfLevitateRetargetTimer <= 0f)
+            {
+                PickNextSelfLevitationTarget();
+            }
+
+            var bounds = MageArena.World.MapPlayableBounds.Instance;
+            float floorY = bounds != null ? bounds.SampleFloorY(transform.position) : 0f;
+
+            // Keep smoothly hovering between floor+1.1m and ceiling
+            if (transform.position.y < floorY + 1.15f)
+            {
+                _selfLevitateDesiredVel.y = Mathf.Max(_selfLevitateDesiredVel.y, 4.2f);
+            }
+            else if (transform.position.y > floorY + 5.2f)
+            {
+                _selfLevitateDesiredVel.y = Mathf.Min(_selfLevitateDesiredVel.y, -3.5f);
+            }
+
+            _selfLevitateCurrentVel = Vector3.Lerp(_selfLevitateCurrentVel, _selfLevitateDesiredVel, Mathf.Clamp01(Time.deltaTime * 5.2f));
+
+            if (_controller != null && _controller.enabled)
+            {
+                CollisionFlags flags = _controller.Move(_selfLevitateCurrentVel * Time.deltaTime);
+                if ((flags & CollisionFlags.Sides) != 0)
+                {
+                    // Reflect horizontally away from walls cleanly so player never jams into geometry
+                    _selfLevitateDesiredVel.x = -_selfLevitateDesiredVel.x;
+                    _selfLevitateDesiredVel.z = -_selfLevitateDesiredVel.z;
+                    _selfLevitateCurrentVel.x = -_selfLevitateCurrentVel.x * 0.7f;
+                    _selfLevitateCurrentVel.z = -_selfLevitateCurrentVel.z * 0.7f;
+                    _selfLevitateRetargetTimer = Mathf.Min(_selfLevitateRetargetTimer, 0.25f);
+                }
+                if ((flags & CollisionFlags.Above) != 0)
+                {
+                    _selfLevitateDesiredVel.y = -Mathf.Abs(_selfLevitateDesiredVel.y) - 1.5f;
+                    _selfLevitateCurrentVel.y = -1.5f;
+                }
+            }
+
+            if (bounds != null && !bounds.IsInsidePlayable(transform.position, 0.85f))
+            {
+                Vector3 clamped = bounds.ClampInsideBounds(transform.position, 0.95f, 0.45f, 9f);
+                if (_controller != null && _controller.enabled)
+                {
+                    _controller.Move(clamped - transform.position);
+                }
+                PickNextSelfLevitationTarget();
+            }
+
+            _horizontalVelocity = new Vector3(_selfLevitateCurrentVel.x, 0f, _selfLevitateCurrentVel.z);
+            _verticalVelocity = _selfLevitateCurrentVel.y;
+            CurrentState = MovementState.Air;
+
+            if (_selfLevitateTimer <= 0f)
+            {
+                CancelTelekinesisSelfLevitation();
+            }
+        }
+
+        private void EnsureSafePlayablePosition()
+        {
+            var bounds = MageArena.World.MapPlayableBounds.Instance;
+            if (bounds == null) return;
+            Vector3 p = transform.position;
+            Vector3 safe = bounds.ClampInsideBounds(p, 0.75f, 0.08f, 12f);
+            if ((safe - p).sqrMagnitude > 0.0025f && _controller != null)
+            {
+                bool wasEn = _controller.enabled;
+                _controller.enabled = false;
+                transform.position = safe;
+                _controller.enabled = wasEn;
+            }
+        }
+
+        private void SpawnSelfLevitateVfx()
+        {
+            DestroySelfLevitateVfx();
+            var go = new GameObject("VFX_Telekinesis_SelfLevitate");
+            go.transform.SetParent(transform, false);
+            go.transform.localPosition = new Vector3(0f, 0.95f, 0f);
+            MageArena.Magic.SpellVfxHelper.SpawnTrailParticles(go, new Color(0.62f, 0.44f, 1.0f), 0.36f, 45f);
+            _selfLevitateVfx = go;
+        }
+
+        private void DestroySelfLevitateVfx()
+        {
+            if (_selfLevitateVfx != null)
+            {
+                Destroy(_selfLevitateVfx);
+                _selfLevitateVfx = null;
+            }
         }
 
         public void StartSelfTornadoLift(float duration, float liftHeight = 4.5f)
@@ -251,8 +505,32 @@ namespace MageArena.Movement
             _isSliding = false;
             _isMantling = false;
             _isDashing = false;
+            _isTelekinesisHeld = false;
+            _telekinesisHolderClientId = ulong.MaxValue;
+            _selfLevitateTimer = 0f;
+            DestroySelfLevitateVfx();
             _yaw = yaw;
             transform.rotation = Quaternion.Euler(0f, _yaw, 0f);
+        }
+
+        public void SetDjCameraPose(float worldYaw, float pitchDegrees)
+        {
+            _horizontalVelocity = Vector3.zero;
+            _verticalVelocity = 0f;
+            _externalPullVelocity = Vector3.zero;
+            _isSliding = false;
+            _isSprinting = false;
+            _isCrouching = false;
+            _isMantling = false;
+            _isDashing = false;
+            _yaw = worldYaw;
+            _pitch = Mathf.Clamp(pitchDegrees, -maxPitch, maxPitch);
+            transform.rotation = Quaternion.Euler(0f, _yaw, 0f);
+            if (cameraPivot != null)
+            {
+                cameraPivot.localRotation = Quaternion.Euler(_pitch, 0f, 0f);
+            }
+            CurrentState = MovementState.Idle;
         }
 
         public void ApplyAimKick(float pitchKickDegrees, float yawKickDegrees)
@@ -281,7 +559,16 @@ namespace MageArena.Movement
             _yaw = transform.eulerAngles.y;
             ApplySavedSettings();
             MageArena.UI.GameSettings.OnSettingsChanged += ApplySavedSettings;
-            LockCursor(true);
+        }
+
+        private void Start()
+        {
+            // Only lock cursor on Start() so remote network proxies (which disable this component in OnNetworkSpawn)
+            // never hijack the local player's cursor!
+            if (enabled)
+            {
+                LockCursor(true);
+            }
         }
 
         private void OnDestroy()
@@ -300,10 +587,20 @@ namespace MageArena.Movement
         private void LateUpdate()
         {
             // Includes impulses and forced movement that do not originate from the keyboard.
+            // Note: While held by Telekinesis (113), the victim IS allowed to use emotes!
             if (Time.timeScale == 0f || !_cursorLocked) return;
-            if (Emotes.Active != MageEmote.None && (_isDashing || IsStunned || IsMantling ||
-                HorizontalSpeed > 0.08f || !IsGrounded || Emotes.LeftAnchor(transform.position)))
-                Emotes.Play(MageEmote.None);
+            if (Emotes.Active != MageEmote.None)
+            {
+                if (_isTelekinesisHeld)
+                {
+                    if (_isDashing || IsStunned || IsMantling) Emotes.Play(MageEmote.None);
+                }
+                else if (_isDashing || IsStunned || IsMantling || IsTelekinesisSelfLevitating ||
+                    HorizontalSpeed > 0.08f || !IsGrounded || Emotes.LeftAnchor(transform.position))
+                {
+                    Emotes.Play(MageEmote.None);
+                }
+            }
         }
 
         private void ApplySavedSettings()
@@ -313,9 +610,49 @@ namespace MageArena.Movement
 
         private void Update()
         {
+            if (IsDjing)
+            {
+                _horizontalVelocity = Vector3.zero;
+                _verticalVelocity = 0f;
+                _externalPullVelocity = Vector3.zero;
+                _isSliding = false;
+                _isSprinting = false;
+                _isCrouching = false;
+                _isMantling = false;
+                _isDashing = false;
+                CurrentState = MovementState.Idle;
+                UpdateDimensions();
+                if (_controller != null && _controller.enabled && !_controller.isGrounded)
+                {
+                    _controller.Move(new Vector3(0f, -2.5f * Time.deltaTime, 0f));
+                }
+                return;
+            }
+
+            if (IsMatchCountdownLocked)
+            {
+                _horizontalVelocity = Vector3.zero;
+                _verticalVelocity = 0f;
+                CurrentState = MovementState.Idle;
+                // Keep CharacterController gently planted on floor so IsGrounded stays true (Idle pose, never Fall01!)
+                if (_controller != null && _controller.enabled)
+                {
+                    _controller.Move(new Vector3(0f, -6.0f * Time.deltaTime, 0f));
+                }
+                if (AllowLookDuringCountdown)
+                {
+                    HandleCursorToggle();
+                    if (Time.timeScale > 0f && _cursorLocked)
+                    {
+                        HandleLook();
+                    }
+                }
+                return;
+            }
+
             HandleCursorToggle();
 
-            bool selectingEmote = Emotes.ReadInput(this);
+            bool selectingEmote = !IsTelekinesisSelfLevitating && Emotes.ReadInput(this);
             if (Time.timeScale == 0f) return;
             if (_cursorLocked && !selectingEmote)
             {
@@ -335,6 +672,26 @@ namespace MageArena.Movement
             if (_tornadoLiftTimer > 0f)
             {
                 UpdateSelfTornadoLift();
+                UpdateCameraFeedback();
+                _externalPullVelocity = Vector3.zero;
+                return;
+            }
+
+            if (_isTelekinesisHeld)
+            {
+                CanMantle = false;
+                UpdateTelekinesisHeld();
+                UpdateDimensions();
+                UpdateCameraFeedback();
+                _externalPullVelocity = Vector3.zero;
+                return;
+            }
+
+            if (_selfLevitateTimer > 0f)
+            {
+                CanMantle = false;
+                UpdateTelekinesisSelfLevitation();
+                UpdateDimensions();
                 UpdateCameraFeedback();
                 _externalPullVelocity = Vector3.zero;
                 return;
@@ -494,7 +851,8 @@ namespace MageArena.Movement
                 _isSprinting = false;
                 _isCrouching = true;
                 _slideTimer = slideDuration;
-                _horizontalVelocity = _slideDirection * Mathf.Max(slideInitialSpeed, HorizontalSpeed + 3f);
+                float slideMult = Mathf.Clamp(TeamBuffSpeedMultiplier, 0.85f, 1.5f);
+                _horizontalVelocity = _slideDirection * Mathf.Max(slideInitialSpeed * slideMult, HorizontalSpeed + 3f);
                 return;
             }
 
@@ -502,7 +860,8 @@ namespace MageArena.Movement
             {
                 _slideTimer -= Time.deltaTime;
                 float t = 1f - Mathf.Clamp01(_slideTimer / slideDuration);
-                float targetSlideSpeed = Mathf.Lerp(slideInitialSpeed, slideMinSpeed, t);
+                float slideMult = Mathf.Clamp(TeamBuffSpeedMultiplier, 0.85f, 1.5f);
+                float targetSlideSpeed = Mathf.Lerp(slideInitialSpeed, slideMinSpeed, t) * slideMult;
                 _horizontalVelocity = _slideDirection * targetSlideSpeed;
 
                 if (_slideTimer <= 0f || (!IsGrounded && _verticalVelocity > 0.5f))
@@ -539,7 +898,7 @@ namespace MageArena.Movement
             Vector3 desiredDir = (transform.right * moveInput.x + transform.forward * moveInput.y);
             bool hasInput = desiredDir.sqrMagnitude > 0.001f;
 
-            float speedMult = Mathf.Clamp(ExternalSpeedMultiplier, 0.1f, 2f);
+            float speedMult = Mathf.Clamp(ExternalSpeedMultiplier * TeamBuffSpeedMultiplier, 0.1f, 2.2f);
             float targetSpeed = 0f;
             if (hasInput)
             {
@@ -928,6 +1287,15 @@ namespace MageArena.Movement
             playerCamera.fieldOfView = Mathf.Lerp(playerCamera.fieldOfView, targetFov, 10f * Time.deltaTime);
 
             float targetRoll = _isSliding ? slideCameraTilt : 0f;
+            if (IsPureStunned)
+            {
+                // Subtle dizzy head sway while stunned
+                targetRoll += Mathf.Sin(Time.time * 7.5f) * 4.5f;
+            }
+            else if (IsTelekinesisAirborne)
+            {
+                targetRoll += Mathf.Sin(Time.time * 3.4f) * 3.2f;
+            }
             if (_screenShakeTimer > 0f)
             {
                 _screenShakeTimer = Mathf.Max(0f, _screenShakeTimer - Time.deltaTime);
@@ -943,6 +1311,18 @@ namespace MageArena.Movement
         private void OnControllerColliderHit(ControllerColliderHit hit)
         {
             if (hit.collider == null) return;
+
+            // Push physical decorative props with body (tables feel heavy, chairs/small props slide/fly easily!)
+            var prop = hit.collider.GetComponentInParent<MageArena.World.PhysicalProp>();
+            if (prop != null)
+            {
+                Vector3 bodyDir = hit.moveDirection;
+                bodyDir.y = 0f;
+                if (bodyDir.sqrMagnitude < 0.01f) bodyDir = transform.forward;
+                prop.ApplyBodyPush(bodyDir, Mathf.Max(HorizontalSpeed, 3.8f), _isSliding, _isSprinting);
+                return;
+            }
+
             var limb = hit.collider.GetComponent<MageArena.Visuals.MageRagdollLimb>();
             if (limb == null || limb.Corpse == null) return;
 

@@ -37,6 +37,12 @@ namespace MageArena.Multiplayer
             0f, NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Owner);
         public readonly NetworkVariable<byte> NetAnimFlags = new NetworkVariable<byte>(
             1, NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Owner);
+        public readonly NetworkVariable<byte> NetTelekinesisState = new NetworkVariable<byte>(
+            0, NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Owner);
+        public readonly NetworkVariable<bool> NetIsDjing = new NetworkVariable<bool>(
+            false, NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Owner);
+        public readonly NetworkVariable<bool> NetPoseSynced = new NetworkVariable<bool>(
+            false, NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Owner);
 
         // Server-authoritative combat, life, team & CTF flag state
         public readonly NetworkVariable<float> NetHp = new NetworkVariable<float>(
@@ -99,6 +105,9 @@ namespace MageArena.Multiplayer
         private Image _nameplateHpFill;
         private MageRagdollCorpse _activeCorpse;
         private float _sendAccum;
+        private Vector3 _remotePrevPos;
+        private bool _remotePrevPosInit;
+        private Vector3 _remoteSmoothedVel;
 
         private const byte FlagGrounded = 1 << 0;
         private const byte FlagSliding = 1 << 1;
@@ -120,6 +129,7 @@ namespace MageArena.Multiplayer
                 {
                     combatTarget.OnTornadoTrapped += HandleTornadoTrappedServer;
                     combatTarget.OnScreenShakeRequested += HandleScreenShakeServer;
+                    combatTarget.OnStunApplied += HandleStunAppliedServer;
                 }
             }
 
@@ -162,12 +172,14 @@ namespace MageArena.Multiplayer
             {
                 combatTarget.OnTornadoTrapped -= HandleTornadoTrappedServer;
                 combatTarget.OnScreenShakeRequested -= HandleScreenShakeServer;
+                combatTarget.OnStunApplied -= HandleStunAppliedServer;
             }
             if (spellCaster != null)
             {
                 spellCaster.OnNetworkSpellCast -= HandleLocalSpellCast;
                 spellCaster.OnNetworkMeleeAttack -= HandleLocalMeleeAttack;
                 spellCaster.OnNetworkSteamChannelChanged -= HandleLocalSteamChannel;
+                UnbindTelekinesisEvents();
             }
             DespawnCorpse();
         }
@@ -212,6 +224,7 @@ namespace MageArena.Multiplayer
                 spellCaster.OnNetworkSpellCast += HandleLocalSpellCast;
                 spellCaster.OnNetworkMeleeAttack += HandleLocalMeleeAttack;
                 spellCaster.OnNetworkSteamChannelChanged += HandleLocalSteamChannel;
+                BindTelekinesisEvents();
             }
             if (mainCamera != null) mainCamera.enabled = true;
             if (audioListener != null) audioListener.enabled = true;
@@ -228,6 +241,7 @@ namespace MageArena.Multiplayer
             ApplySafeTeleport(safePos, safeYaw);
             NetPosition.Value = transform.position;
             NetYaw.Value = transform.eulerAngles.y;
+            NetPoseSynced.Value = true;
         }
 
         private void ApplySafeTeleport(Vector3 pos, float yaw)
@@ -268,6 +282,15 @@ namespace MageArena.Multiplayer
             if (fpsArms != null) fpsArms.gameObject.SetActive(false);
             if (visualSync != null) visualSync.SetRemoteProxyMode(true);
 
+            // Smoothly snap remote proxy to authoritative spawn initially so it never lerps to Vector3.zero before Owner syncs!
+            if (HasAuthoritativeSpawn.Value)
+            {
+                ApplySafeTeleport(NetSpawnPos.Value, NetSpawnYaw.Value);
+            }
+            _remotePrevPos = transform.position;
+            _remotePrevPosInit = true;
+            _remoteSmoothedVel = Vector3.zero;
+
             // Add clean floating world-space Nameplate + HP bar above head
             BuildRemoteNameplate();
         }
@@ -304,18 +327,35 @@ namespace MageArena.Multiplayer
             if (!IsSpawned) return;
 
             bool matchOver = LobbyAndMatchManager.Instance != null && LobbyAndMatchManager.Instance.Phase.Value == MatchPhase.MatchOver;
+            bool inCountdown = (LobbyAndMatchManager.Instance != null && LobbyAndMatchManager.Instance.MatchCountdownRemaining.Value > 0f)
+                || (MatchStartCountdownController.Instance != null && MatchStartCountdownController.Instance.IsCountdownActive);
 
             if (IsOwner)
             {
-                // Disable local controls while dead or match is over
-                bool canAct = !IsDead.Value && !matchOver;
-                if (movement != null && movement.enabled != canAct)
+                // Disable local controls while dead, match is over, or pre-match Castle Countdown is playing
+                bool canAct = !IsDead.Value && !matchOver && !inCountdown;
+                if (movement != null)
                 {
-                    movement.enabled = canAct;
-                    if (!canAct && matchOver)
+                    movement.IsMatchCountdownLocked = inCountdown;
+
+                    // CTF Team Speed Buff: +10% movement speed for ALL players of the team whose flag was stolen!
+                    bool ownFlagStolen = false;
+                    var lobby = LobbyAndMatchManager.Instance;
+                    if (lobby != null && lobby.GameMode.Value == GameModeType.CaptureTheFlag)
                     {
-                        Cursor.lockState = CursorLockMode.None;
-                        Cursor.visible = true;
+                        if (Team == TeamId.Red) ownFlagStolen = lobby.RedFlagAway.Value;
+                        else if (Team == TeamId.Blue) ownFlagStolen = lobby.BlueFlagAway.Value;
+                    }
+                    movement.TeamBuffSpeedMultiplier = CtfRespawnCalculator.ComputeStolenFlagSpeedMultiplier(ownFlagStolen);
+
+                    if (movement.enabled != (!IsDead.Value && !matchOver))
+                    {
+                        movement.enabled = !IsDead.Value && !matchOver;
+                        if (!canAct && matchOver)
+                        {
+                            Cursor.lockState = CursorLockMode.None;
+                            Cursor.visible = true;
+                        }
                     }
                 }
                 if (spellCaster != null) spellCaster.AcceptLocalInput = canAct;
@@ -329,28 +369,77 @@ namespace MageArena.Multiplayer
                     NetYaw.Value = transform.eulerAngles.y;
                     NetSpeed.Value = movement != null ? movement.HorizontalSpeed : 0f;
                     NetAnimFlags.Value = PackAnimFlags();
+                    NetTelekinesisState.Value = PackTelekinesisState();
+                    NetIsDjing.Value = movement != null && movement.IsDjing && !IsDead.Value;
+                    if (!NetPoseSynced.Value) NetPoseSynced.Value = true;
                 }
             }
             else
             {
                 // Smoothly interpolate remote player transform & drive 3rd-person animations
-                transform.position = Vector3.Lerp(transform.position, NetPosition.Value, Mathf.Clamp01(Time.deltaTime * 16f));
-                Quaternion targetRot = Quaternion.Euler(0f, NetYaw.Value, 0f);
+                Vector3 desiredPos = NetPoseSynced.Value
+                    ? NetPosition.Value
+                    : (HasAuthoritativeSpawn.Value ? NetSpawnPos.Value : transform.position);
+                float desiredYaw = NetPoseSynced.Value
+                    ? NetYaw.Value
+                    : (HasAuthoritativeSpawn.Value ? NetSpawnYaw.Value : transform.eulerAngles.y);
+
+                // Teleport snap if > 6m jump (e.g. first sync or respawn) so remote proxy never drags across the arena
+                if ((desiredPos - transform.position).sqrMagnitude > 36f)
+                {
+                    transform.position = desiredPos;
+                    _remotePrevPos = desiredPos;
+                    _remoteSmoothedVel = Vector3.zero;
+                }
+                else
+                {
+                    transform.position = Vector3.Lerp(transform.position, desiredPos, Mathf.Clamp01(Time.deltaTime * 16f));
+                }
+                Quaternion targetRot = Quaternion.Euler(0f, desiredYaw, 0f);
                 transform.rotation = Quaternion.Slerp(transform.rotation, targetRot, Mathf.Clamp01(Time.deltaTime * 16f));
+
+                float dt = Mathf.Max(0.001f, Time.deltaTime);
+                if (!_remotePrevPosInit)
+                {
+                    _remotePrevPos = transform.position;
+                    _remotePrevPosInit = true;
+                }
+                Vector3 instantVel = (transform.position - _remotePrevPos) / dt;
+                _remotePrevPos = transform.position;
+                _remoteSmoothedVel = Vector3.Lerp(_remoteSmoothedVel, instantVel, Mathf.Clamp01(dt * 12f));
 
                 if (visualSync != null)
                 {
                     byte f = NetAnimFlags.Value;
                     if (movement != null)
                         movement.Emotes.Play(IsDead.Value || matchOver ? MageEmote.None : (MageEmote)(f >> EmoteShift));
+                    visualSync.SetNetworkTelekinesisState(NetTelekinesisState.Value);
+                    visualSync.SetNetworkDjing(NetIsDjing.Value && !IsDead.Value);
+
+                    bool grounded = (f & FlagGrounded) != 0;
+                    float netSpd = NetSpeed.Value;
+                    Vector3 horizVel = new Vector3(_remoteSmoothedVel.x, 0f, _remoteSmoothedVel.z);
+                    float localMoveX = 0f;
+                    float localMoveY = netSpd;
+                    if (netSpd > 0.2f && horizVel.sqrMagnitude > 0.04f)
+                    {
+                        Vector3 dirXZ = horizVel.normalized;
+                        localMoveX = Vector3.Dot(dirXZ, transform.right) * netSpd;
+                        localMoveY = Vector3.Dot(dirXZ, transform.forward) * netSpd;
+                    }
+                    float verticalVel = grounded ? 0f : Mathf.Clamp(_remoteSmoothedVel.y, -8f, 8f);
+
                     visualSync.ApplyNetworkAnimState(
-                        NetSpeed.Value,
-                        (f & FlagGrounded) != 0,
+                        netSpd,
+                        grounded,
                         (f & FlagSliding) != 0,
                         (f & FlagCrouching) != 0,
                         (f & FlagMantling) != 0,
                         (f & FlagStunned) != 0,
-                        (f & FlagChanneling) != 0);
+                        (f & FlagChanneling) != 0,
+                        localMoveX,
+                        localMoveY,
+                        verticalVel);
                 }
 
                 UpdateRemoteNameplate();
@@ -377,6 +466,17 @@ namespace MageArena.Multiplayer
             }
             if (spellCaster != null && spellCaster.IsChannelingSteam) f |= FlagChanneling;
             return f;
+        }
+
+        private byte PackTelekinesisState()
+        {
+            if (movement != null)
+            {
+                if (movement.IsTelekinesisSelfLevitating) return 3;
+                if (movement.IsTelekinesisHeld) return 2;
+            }
+            if (spellCaster != null && spellCaster.IsHoldingTelekinesis) return 1;
+            return 0;
         }
 
         private void TickServerCombat()
@@ -417,6 +517,10 @@ namespace MageArena.Multiplayer
 
             if (curHp <= 0f)
             {
+                // Release any active telekinesis hold or channeled steam immediately when this player dies!
+                spellCaster?.Telekinesis?.ForceDropWithoutLaunch();
+                if (spellCaster != null) spellCaster.SetRemoteSteamChannel(false, transform.position, transform.forward, false);
+
                 SpawnDeathRagdollClientRpc(combatTarget.LastHitImpulse, combatTarget.LastHitTorque);
                 IsDead.Value = true;
                 if (NetCarriedFlagTeam.Value != 0)
@@ -431,9 +535,9 @@ namespace MageArena.Multiplayer
 
                 _serverRespawnTimer = respawnSec;
                 RespawnCountdown.Value = respawnSec;
-                ulong killer = combatTarget.LastAttackerClientId != ulong.MaxValue
-                    ? combatTarget.LastAttackerClientId
-                    : OwnerClientId;
+                ulong killer = combatTarget.Model.LastDamageWasSelf
+                    ? OwnerClientId
+                    : (combatTarget.LastAttackerClientId != ulong.MaxValue ? combatTarget.LastAttackerClientId : OwnerClientId);
                 LobbyAndMatchManager.Instance?.RecordKillServer(OwnerClientId, killer);
             }
         }
@@ -539,6 +643,7 @@ namespace MageArena.Multiplayer
         {
             DespawnCorpse();
             _activeCorpse = MageRagdollCorpse.SpawnFromVisual(visualSync, impulse, torque);
+            if (_activeCorpse != null) _activeCorpse.OwnerClientId = OwnerClientId;
         }
 
         private void DespawnCorpse()
@@ -552,11 +657,42 @@ namespace MageArena.Multiplayer
 
         private void HandleIsDeadChanged(bool _, bool dead)
         {
-            if (!dead)
+            if (dead)
+            {
+                spellCaster?.Telekinesis?.ForceDropWithoutLaunch();
+                spellCaster?.Telekinesis?.SetRemoteHoldVisual(false, Vector3.zero);
+                if (IsOwner && movement != null)
+                {
+                    movement.SetTelekinesisHeld(false, ulong.MaxValue, transform.position);
+                    movement.CancelTelekinesisSelfLevitation();
+                    movement.IsDjing = false;
+                    NetIsDjing.Value = false;
+                }
+                if (IsOwner && spellCaster != null) spellCaster.IsDjing = false;
+                if (IsOwner && visualSync != null) visualSync.SetLocalDjing(false);
+            }
+            else
             {
                 DespawnCorpse();
+                if (IsOwner && movement != null && !movement.IsDjing)
+                {
+                    var pauseMenu = FindAnyObjectByType<PauseMenuController>();
+                    bool isPaused = pauseMenu != null && pauseMenu.IsPaused;
+                    bool isMatchOver = LobbyAndMatchManager.Instance != null && LobbyAndMatchManager.Instance.Phase.Value == MatchPhase.MatchOver;
+                    if (!isPaused && !isMatchOver)
+                    {
+                        movement.SetCursorLocked(true);
+                    }
+                }
             }
-            if (visualSync != null) visualSync.gameObject.SetActive(!dead);
+            if (visualSync != null)
+            {
+                visualSync.gameObject.SetActive(!dead);
+                if (!dead)
+                {
+                    visualSync.ResetVisualAfterRespawn();
+                }
+            }
             if (fpsArms != null && IsOwner) fpsArms.gameObject.SetActive(!dead);
             if (_cc != null) _cc.enabled = !dead;
         }
@@ -567,10 +703,10 @@ namespace MageArena.Multiplayer
             CastSpellServerRpc(canonicalCode, isSelfCast, origin, dir);
         }
 
-        private void HandleLocalMeleeAttack(Vector3 origin, Vector3 dir)
+        private void HandleLocalMeleeAttack(Vector3 origin, Vector3 dir, byte comboStep)
         {
             if (!IsOwner || !IsSpawned) return;
-            MeleeAttackServerRpc(origin, dir);
+            MeleeAttackServerRpc(origin, dir, comboStep);
         }
 
         private void HandleLocalSteamChannel(bool active, Vector3 origin, Vector3 dir)
@@ -589,6 +725,314 @@ namespace MageArena.Multiplayer
         {
             if (!IsServer || !IsSpawned) return;
             ApplyScreenShakeClientRpc(intensity, duration);
+        }
+
+        private void HandleStunAppliedServer(float duration)
+        {
+            if (!IsServer || !IsSpawned) return;
+            ApplyStunClientRpc(duration);
+        }
+
+        [Rpc(SendTo.Owner)]
+        private void ApplyStunClientRpc(float duration)
+        {
+            if (combatTarget != null && combatTarget.Model != null) combatTarget.Model.ApplyStun(duration);
+            if (movement != null && movement.enabled) movement.ApplyStun(duration);
+        }
+
+        // =========================================================================
+        // TELEKINESIS (113) MULTIPLAYER SYNCHRONIZATION
+        // =========================================================================
+        private void BindTelekinesisEvents()
+        {
+            var tk = spellCaster != null ? spellCaster.Telekinesis : null;
+            if (tk == null) return;
+            UnbindTelekinesisEvents();
+            tk.OnNetGrabProp += HandleTkGrabProp;
+            tk.OnNetSyncProp += HandleTkSyncProp;
+            tk.OnNetLaunchProp += HandleTkLaunchProp;
+            tk.OnNetDropProp += HandleTkDropProp;
+            tk.OnNetGrabPlayer += HandleTkGrabPlayer;
+            tk.OnNetSteerPlayer += HandleTkSteerPlayer;
+            tk.OnNetReleasePlayer += HandleTkReleasePlayer;
+            tk.OnNetCounterBreak += HandleTkCounterBreak;
+            tk.OnNetGrabCorpse += HandleTkGrabCorpse;
+            tk.OnNetSteerCorpse += HandleTkSteerCorpse;
+            tk.OnNetLaunchCorpse += HandleTkLaunchCorpse;
+            tk.OnNetDropCorpse += HandleTkDropCorpse;
+            tk.OnNetSelfLevitate += HandleTkSelfLevitate;
+        }
+
+        private void UnbindTelekinesisEvents()
+        {
+            var tk = spellCaster != null ? spellCaster.Telekinesis : null;
+            if (tk == null) return;
+            tk.OnNetGrabProp -= HandleTkGrabProp;
+            tk.OnNetSyncProp -= HandleTkSyncProp;
+            tk.OnNetLaunchProp -= HandleTkLaunchProp;
+            tk.OnNetDropProp -= HandleTkDropProp;
+            tk.OnNetGrabPlayer -= HandleTkGrabPlayer;
+            tk.OnNetSteerPlayer -= HandleTkSteerPlayer;
+            tk.OnNetReleasePlayer -= HandleTkReleasePlayer;
+            tk.OnNetCounterBreak -= HandleTkCounterBreak;
+            tk.OnNetGrabCorpse -= HandleTkGrabCorpse;
+            tk.OnNetSteerCorpse -= HandleTkSteerCorpse;
+            tk.OnNetLaunchCorpse -= HandleTkLaunchCorpse;
+            tk.OnNetDropCorpse -= HandleTkDropCorpse;
+            tk.OnNetSelfLevitate -= HandleTkSelfLevitate;
+        }
+
+        private void HandleTkGrabProp(int propId) { if (IsOwner && IsSpawned) TkGrabPropServerRpc(propId); }
+        private void HandleTkSyncProp(int propId, Vector3 p, Quaternion r, Vector3 v, Vector3 av) { if (IsOwner && IsSpawned) TkSyncPropServerRpc(propId, p, r, v, av); }
+        private void HandleTkLaunchProp(int propId, Vector3 p, Vector3 dir, bool allowSelfHit) { if (IsOwner && IsSpawned) TkLaunchPropServerRpc(propId, p, dir, allowSelfHit); }
+        private void HandleTkDropProp(int propId) { if (IsOwner && IsSpawned) TkDropPropServerRpc(propId); }
+        private void HandleTkGrabPlayer(ulong targetId, Vector3 holdPos) { if (IsOwner && IsSpawned) TkGrabPlayerServerRpc(targetId, holdPos); }
+        private void HandleTkSteerPlayer(ulong targetId, Vector3 holdPos) { if (IsOwner && IsSpawned) TkSteerPlayerServerRpc(targetId, holdPos); }
+        private void HandleTkReleasePlayer(ulong targetId) { if (IsOwner && IsSpawned) TkReleasePlayerServerRpc(targetId); }
+        private void HandleTkCounterBreak(ulong holderId) { if (IsOwner && IsSpawned) TkCounterBreakServerRpc(holderId); }
+        private void HandleTkGrabCorpse(ulong corpseOwnerId) { if (IsOwner && IsSpawned) TkGrabCorpseServerRpc(corpseOwnerId); }
+        private void HandleTkSteerCorpse(ulong corpseOwnerId, Vector3 holdPos) { if (IsOwner && IsSpawned) TkSteerCorpseServerRpc(corpseOwnerId, holdPos); }
+        private void HandleTkLaunchCorpse(ulong corpseOwnerId, Vector3 pos, Vector3 dir, bool allowSelfHit) { if (IsOwner && IsSpawned) TkLaunchCorpseServerRpc(corpseOwnerId, pos, dir, allowSelfHit); }
+        private void HandleTkDropCorpse(ulong corpseOwnerId) { if (IsOwner && IsSpawned) TkDropCorpseServerRpc(corpseOwnerId); }
+        private void HandleTkSelfLevitate() { if (IsOwner && IsSpawned) TkSelfLevitateServerRpc(); }
+
+        private static NetworkPlayerController FindPlayerByClientId(ulong clientId)
+        {
+            foreach (var pl in FindObjectsByType<NetworkPlayerController>(FindObjectsInactive.Exclude))
+            {
+                if (pl != null && pl.OwnerClientId == clientId) return pl;
+            }
+            return null;
+        }
+
+        [Rpc(SendTo.Server, InvokePermission = RpcInvokePermission.Owner)]
+        private void TkGrabPropServerRpc(int propId)
+        {
+            TkGrabPropClientRpc(propId, OwnerClientId);
+        }
+
+        [Rpc(SendTo.Everyone)]
+        private void TkGrabPropClientRpc(int propId, ulong holderId)
+        {
+            if (NetworkManager.Singleton != null && NetworkManager.Singleton.LocalClientId == holderId) return;
+            var prop = MageArena.World.PhysicalProp.FindById(propId);
+            if (prop != null)
+            {
+                prop.BeginTelekinesisHold(holderId);
+                spellCaster?.Telekinesis?.SetRemoteHoldVisual(true, prop.CenterPosition);
+            }
+        }
+
+        [Rpc(SendTo.Server, InvokePermission = RpcInvokePermission.Owner)]
+        private void TkSyncPropServerRpc(int propId, Vector3 pos, Quaternion rot, Vector3 vel, Vector3 angVel)
+        {
+            TkSyncPropClientRpc(propId, pos, rot, vel, angVel, OwnerClientId);
+        }
+
+        [Rpc(SendTo.Everyone)]
+        private void TkSyncPropClientRpc(int propId, Vector3 pos, Quaternion rot, Vector3 vel, Vector3 angVel, ulong holderId)
+        {
+            if (NetworkManager.Singleton != null && NetworkManager.Singleton.LocalClientId == holderId) return;
+            var prop = MageArena.World.PhysicalProp.FindById(propId);
+            if (prop != null)
+            {
+                prop.SyncNetworkPose(pos, rot, vel, angVel);
+                spellCaster?.Telekinesis?.SetRemoteHoldVisual(true, prop.CenterPosition);
+            }
+        }
+
+        [Rpc(SendTo.Server, InvokePermission = RpcInvokePermission.Owner)]
+        private void TkLaunchPropServerRpc(int propId, Vector3 pos, Vector3 launchDir, bool allowSelfHit)
+        {
+            Vector3 finalDir = launchDir;
+            if (allowSelfHit && combatTarget != null)
+            {
+                // Re-aim directly toward server's authoritative caster position so RMB self-slam hits reliably even while moving!
+                Vector3 toSelf = (combatTarget.CenterPosition + Vector3.up * 0.22f) - pos;
+                if (toSelf.sqrMagnitude > 0.0025f) finalDir = toSelf.normalized;
+            }
+            TkLaunchPropClientRpc(propId, pos, finalDir, allowSelfHit, OwnerClientId);
+        }
+
+        [Rpc(SendTo.Everyone)]
+        private void TkLaunchPropClientRpc(int propId, Vector3 pos, Vector3 launchDir, bool allowSelfHit, ulong holderId)
+        {
+            if (NetworkManager.Singleton != null && NetworkManager.Singleton.LocalClientId == holderId) return;
+            var prop = MageArena.World.PhysicalProp.FindById(propId);
+            if (prop != null)
+            {
+                prop.LaunchTelekinesis(launchDir, combatTarget, holderId, pos, allowSelfHit);
+            }
+            spellCaster?.Telekinesis?.SetRemoteHoldVisual(false, Vector3.zero);
+            visualSync?.TriggerTelekinesisAction(allowSelfHit ? TelekinesisAnimAction.CounterBreak : TelekinesisAnimAction.ThrowLaunch);
+        }
+
+        [Rpc(SendTo.Server, InvokePermission = RpcInvokePermission.Owner)]
+        private void TkDropPropServerRpc(int propId)
+        {
+            TkDropPropClientRpc(propId, OwnerClientId);
+        }
+
+        [Rpc(SendTo.Everyone)]
+        private void TkDropPropClientRpc(int propId, ulong holderId)
+        {
+            if (NetworkManager.Singleton != null && NetworkManager.Singleton.LocalClientId == holderId) return;
+            var prop = MageArena.World.PhysicalProp.FindById(propId);
+            if (prop != null) prop.ReleaseTelekinesisDrop();
+            spellCaster?.Telekinesis?.SetRemoteHoldVisual(false, Vector3.zero);
+        }
+
+        [Rpc(SendTo.Server, InvokePermission = RpcInvokePermission.Owner)]
+        private void TkGrabPlayerServerRpc(ulong targetClientId, Vector3 holdPos)
+        {
+            var victim = FindPlayerByClientId(targetClientId);
+            if (victim == null || victim.IsDead.Value) return;
+            Vector3 clamped = MageArena.World.MapPlayableBounds.Instance != null
+                ? MageArena.World.MapPlayableBounds.Instance.ClampInsideBounds(holdPos, 0.85f, 0.35f, 10f)
+                : holdPos;
+            victim.SetTelekinesisHeldClientRpc(true, OwnerClientId, clamped);
+            TkRemoteTetherClientRpc(true, clamped + Vector3.up * 0.95f, OwnerClientId);
+        }
+
+        [Rpc(SendTo.Server, InvokePermission = RpcInvokePermission.Owner)]
+        private void TkSteerPlayerServerRpc(ulong targetClientId, Vector3 holdPos)
+        {
+            var victim = FindPlayerByClientId(targetClientId);
+            if (victim == null || victim.IsDead.Value) return;
+            Vector3 clamped = MageArena.World.MapPlayableBounds.Instance != null
+                ? MageArena.World.MapPlayableBounds.Instance.ClampInsideBounds(holdPos, 0.85f, 0.35f, 10f)
+                : holdPos;
+            victim.UpdateTelekinesisHoldClientRpc(clamped);
+            TkRemoteTetherClientRpc(true, clamped + Vector3.up * 0.95f, OwnerClientId);
+        }
+
+        [Rpc(SendTo.Server, InvokePermission = RpcInvokePermission.Owner)]
+        private void TkReleasePlayerServerRpc(ulong targetClientId)
+        {
+            var victim = FindPlayerByClientId(targetClientId);
+            if (victim != null) victim.SetTelekinesisHeldClientRpc(false, ulong.MaxValue, victim.transform.position);
+            TkRemoteTetherClientRpc(false, Vector3.zero, OwnerClientId);
+        }
+
+        [Rpc(SendTo.Server, InvokePermission = RpcInvokePermission.Owner)]
+        private void TkCounterBreakServerRpc(ulong holderClientId)
+        {
+            // Release self cleanly & immediately interrupt + stun the holding enemy for 2.0s!
+            SetTelekinesisHeldClientRpc(false, ulong.MaxValue, transform.position);
+            var holder = FindPlayerByClientId(holderClientId);
+            if (holder != null)
+            {
+                holder.ForceInterruptTelekinesisAndStunClientRpc(TelekinesisController.CounterStunDuration);
+                if (holder.combatTarget != null) holder.combatTarget.ApplyStun(TelekinesisController.CounterStunDuration);
+            }
+            TkBroadcastActionClientRpc((byte)TelekinesisAnimAction.CounterBreak, OwnerClientId);
+        }
+
+        [Rpc(SendTo.Owner)]
+        private void SetTelekinesisHeldClientRpc(bool held, ulong holderClientId, Vector3 holdPos)
+        {
+            if (movement != null && movement.enabled)
+            {
+                movement.SetTelekinesisHeld(held, holderClientId, holdPos);
+            }
+        }
+
+        [Rpc(SendTo.Owner)]
+        private void UpdateTelekinesisHoldClientRpc(Vector3 holdPos)
+        {
+            if (movement != null && movement.enabled)
+            {
+                movement.UpdateTelekinesisHoldTarget(holdPos);
+            }
+        }
+
+        [Rpc(SendTo.Everyone)]
+        private void ForceInterruptTelekinesisAndStunClientRpc(float stunDuration)
+        {
+            spellCaster?.Telekinesis?.ForceInterruptAndStun(stunDuration);
+            spellCaster?.Telekinesis?.SetRemoteHoldVisual(false, Vector3.zero);
+        }
+
+        [Rpc(SendTo.Everyone)]
+        private void TkRemoteTetherClientRpc(bool active, Vector3 targetPos, ulong holderId)
+        {
+            if (NetworkManager.Singleton != null && NetworkManager.Singleton.LocalClientId == holderId) return;
+            spellCaster?.Telekinesis?.SetRemoteHoldVisual(active, targetPos);
+            if (!active) visualSync?.TriggerTelekinesisAction(TelekinesisAnimAction.ReleasePlayer);
+        }
+
+        [Rpc(SendTo.Server, InvokePermission = RpcInvokePermission.Owner)]
+        private void TkGrabCorpseServerRpc(ulong corpseOwnerId) { TkGrabCorpseClientRpc(corpseOwnerId, OwnerClientId); }
+
+        [Rpc(SendTo.Everyone)]
+        private void TkGrabCorpseClientRpc(ulong corpseOwnerId, ulong holderId)
+        {
+            if (NetworkManager.Singleton != null && NetworkManager.Singleton.LocalClientId == holderId) return;
+            var c = MageRagdollCorpse.FindByOwnerClientId(corpseOwnerId);
+            if (c != null) { c.BeginTelekinesisHold(); spellCaster?.Telekinesis?.SetRemoteHoldVisual(true, c.CenterPosition); }
+        }
+
+        [Rpc(SendTo.Server, InvokePermission = RpcInvokePermission.Owner)]
+        private void TkSteerCorpseServerRpc(ulong corpseOwnerId, Vector3 holdPos) { TkSteerCorpseClientRpc(corpseOwnerId, holdPos, OwnerClientId); }
+
+        [Rpc(SendTo.Everyone)]
+        private void TkSteerCorpseClientRpc(ulong corpseOwnerId, Vector3 holdPos, ulong holderId)
+        {
+            if (NetworkManager.Singleton != null && NetworkManager.Singleton.LocalClientId == holderId) return;
+            var c = MageRagdollCorpse.FindByOwnerClientId(corpseOwnerId);
+            if (c != null) { c.SteerTelekinesisHold(holdPos, Vector3.up, 2.8f); spellCaster?.Telekinesis?.SetRemoteHoldVisual(true, c.CenterPosition); }
+        }
+
+        [Rpc(SendTo.Server, InvokePermission = RpcInvokePermission.Owner)]
+        private void TkLaunchCorpseServerRpc(ulong corpseOwnerId, Vector3 pos, Vector3 dir, bool allowSelfHit)
+        {
+            Vector3 finalDir = dir;
+            if (allowSelfHit && combatTarget != null)
+            {
+                Vector3 toSelf = (combatTarget.CenterPosition + Vector3.up * 0.22f) - pos;
+                if (toSelf.sqrMagnitude > 0.0025f) finalDir = toSelf.normalized;
+            }
+            TkLaunchCorpseClientRpc(corpseOwnerId, pos, finalDir, allowSelfHit, OwnerClientId);
+        }
+
+        [Rpc(SendTo.Everyone)]
+        private void TkLaunchCorpseClientRpc(ulong corpseOwnerId, Vector3 pos, Vector3 dir, bool allowSelfHit, ulong holderId)
+        {
+            if (NetworkManager.Singleton != null && NetworkManager.Singleton.LocalClientId == holderId) return;
+            var c = MageRagdollCorpse.FindByOwnerClientId(corpseOwnerId);
+            if (c != null) c.LaunchTelekinesis(dir, combatTarget, holderId, pos, allowSelfHit);
+            spellCaster?.Telekinesis?.SetRemoteHoldVisual(false, Vector3.zero);
+            visualSync?.TriggerTelekinesisAction(allowSelfHit ? TelekinesisAnimAction.CounterBreak : TelekinesisAnimAction.ThrowLaunch);
+        }
+
+        [Rpc(SendTo.Server, InvokePermission = RpcInvokePermission.Owner)]
+        private void TkDropCorpseServerRpc(ulong corpseOwnerId) { TkDropCorpseClientRpc(corpseOwnerId, OwnerClientId); }
+
+        [Rpc(SendTo.Everyone)]
+        private void TkDropCorpseClientRpc(ulong corpseOwnerId, ulong holderId)
+        {
+            if (NetworkManager.Singleton != null && NetworkManager.Singleton.LocalClientId == holderId) return;
+            var c = MageRagdollCorpse.FindByOwnerClientId(corpseOwnerId);
+            if (c != null) c.ReleaseTelekinesisDrop();
+            spellCaster?.Telekinesis?.SetRemoteHoldVisual(false, Vector3.zero);
+        }
+
+        [Rpc(SendTo.Server, InvokePermission = RpcInvokePermission.Owner)]
+        private void TkSelfLevitateServerRpc()
+        {
+            TkBroadcastActionClientRpc((byte)TelekinesisAnimAction.SelfLevitate, OwnerClientId);
+        }
+
+        [Rpc(SendTo.Everyone)]
+        private void TkBroadcastActionClientRpc(byte actionByte, ulong casterId)
+        {
+            if (NetworkManager.Singleton != null && NetworkManager.Singleton.LocalClientId == casterId) return;
+            var action = (TelekinesisAnimAction)actionByte;
+            if (action == TelekinesisAnimAction.SelfLevitate)
+            {
+                spellCaster?.Telekinesis?.ExecuteRemoteSelfLevitateVfx();
+            }
+            visualSync?.TriggerTelekinesisAction(action);
         }
 
         [Rpc(SendTo.Owner)]
@@ -655,23 +1099,38 @@ namespace MageArena.Multiplayer
         }
 
         [Rpc(SendTo.Server, InvokePermission = RpcInvokePermission.Owner)]
-        private void MeleeAttackServerRpc(Vector3 origin, Vector3 dir)
+        private void MeleeAttackServerRpc(Vector3 origin, Vector3 dir, byte comboStep)
         {
             if (!IsOwner && spellCaster != null)
             {
-                spellCaster.ExecuteRemoteMelee(origin, dir);
+                spellCaster.ExecuteRemoteMelee(origin, dir, comboStep);
             }
-            BroadcastMeleeClientRpc(origin, dir, OwnerClientId);
+            BroadcastMeleeClientRpc(origin, dir, comboStep, OwnerClientId);
         }
 
         [Rpc(SendTo.Everyone)]
-        private void BroadcastMeleeClientRpc(Vector3 origin, Vector3 dir, ulong casterClientId)
+        private void BroadcastMeleeClientRpc(Vector3 origin, Vector3 dir, byte comboStep, ulong casterClientId)
         {
             if (NetworkManager.Singleton != null && NetworkManager.Singleton.LocalClientId == casterClientId) return;
             if (IsServer) return;
             if (spellCaster != null)
             {
-                spellCaster.ExecuteRemoteMelee(origin, dir);
+                spellCaster.ExecuteRemoteMelee(origin, dir, comboStep);
+            }
+        }
+
+        public void ForceReleaseTelekinesisIfHeldByServer(ulong disconnectedHolderId)
+        {
+            if (!IsServer || !IsSpawned) return;
+            ForceReleaseIfHeldByClientRpc(disconnectedHolderId);
+        }
+
+        [Rpc(SendTo.Owner)]
+        private void ForceReleaseIfHeldByClientRpc(ulong disconnectedHolderId)
+        {
+            if (movement != null && movement.IsTelekinesisHeld && movement.TelekinesisHolderClientId == disconnectedHolderId)
+            {
+                movement.SetTelekinesisHeld(false, ulong.MaxValue, transform.position);
             }
         }
 
